@@ -34,10 +34,10 @@ scheduling:
           - { assistant: fake-b, runAs: plane }
 `;
 
-async function boot() {
+async function boot(yaml = YAML) {
   home = mkdtempSync(join(tmpdir(), "qcq-04d-enabled-"));
   mkdirSync(join(home, "personal"), { recursive: true, mode: 0o700 });
-  writeFileSync(join(home, "personal", "config.yaml"), YAML);
+  writeFileSync(join(home, "personal", "config.yaml"), yaml);
   await build();
 }
 /** Stop the plane and start it again on the same home and database, in the entry's boot order. */
@@ -56,7 +56,7 @@ async function build() {
   config.policy.approvalMode = "prompt-on-escalation"; // `[FAKE:APPROVAL]` holds a live provider until answered
   db = openDb(config.dbPath); built = buildServer({ config, db });
   built.registry.init(); await built.registry.syncAll();
-  for (const id of [A, B]) Object.defineProperty(built.registry.adapter(id), "scopedSpawn", { value: true });
+  for (const id of Object.keys(config.assistants) as AssistantId[]) Object.defineProperty(built.registry.adapter(id), "scopedSpawn", { value: true });
   setExitEvidence(db, new FakeExitEvidence());
   configureExitProofs(db, { watchMs: 5 });
 }
@@ -90,6 +90,64 @@ describe("account enforcement enabled by config, limit 1", () => {
     await until(() => built.tasks.get(second)?.state === "COMPLETED" && live().length === 0, "the queued start to run and release");
     expect(allAttempts().every((a) => a.state === "settled" && a.account_key === "account:acct" && a.exit_proof === "unscoped_exit")).toBe(true);
     expect(allAttempts().filter((a) => /^compat/.test(a.reason ?? ""))).toEqual([]);
+  });
+
+  const C = "fake-c" as AssistantId;
+  const separate = `assistants:
+  fake-a: { provider: fake }
+  fake-b: { provider: fake }
+  fake-c: { provider: fake }
+scheduling:
+  accounts:
+    enforce: true
+    groups:
+      acct: { provider: fake, limit: 1, members: [{ assistant: fake-a, runAs: plane }] }
+      second: { provider: fake, limit: 1, members: [{ assistant: fake-b, runAs: plane }] }
+      third: { provider: fake, limit: 1, members: [{ assistant: fake-c, runAs: plane }] }
+`;
+  async function occupy(assistantId: AssistantId) {
+    const id = task("Hold this account [FAKE:APPROVAL]");
+    expect((await start(id, { assistantId })).statusCode).toBe(200);
+    await until(() => !!pendingApproval(id), "account held");
+    return id;
+  }
+  it("reports the new busy account once and preserves the queue position", async () => {
+    await boot(separate);
+    await occupy(A);
+    await occupy(B);
+    const id = task("Explain this file");
+    expect((await start(id)).statusCode).toBe(202);
+    const before = built.scheduler.condition(id)!;
+    expect(before.resource).toBe("account:acct");
+    built.cooldowns.penalize(A, "failure", "cooldown");
+    await built.scheduler.grantPass();
+    await built.scheduler.grantPass();
+    const after = built.scheduler.condition(id)!;
+    expect(after).toMatchObject({ resource: "account:second", resourceQueuedAt: before.resourceQueuedAt, state: "active" });
+    expect(after.reason).toContain("account:second");
+    expect(after.history.at(-1)?.reason).toBe(after.reason);
+    expect(built.scheduler.events(id).filter(e => e.type === "wait.replaced")).toHaveLength(1);
+    expect(live().some(c => c.task_id === id)).toBe(false);
+  });
+
+  it.each(["automatic", "manual"])("respects a queued %s continuation when the target cools down", async kind => {
+    await boot(separate);
+    await occupy(B);
+    const manual = kind === "manual";
+    const id = manual ? await occupy(A) : task("Ship the feature [FAKE:LIMIT]");
+    if (manual) await built.orchestrator.handoff(id, B);
+    else expect((await start(id, { assistantId: A })).statusCode).toBe(200);
+    await until(() => attemptsOf(id).some(a => a.state === "queued" && a.assistant_id === B), "B queued");
+    built.cooldowns.clear(A);
+    db.prepare("DELETE FROM quota_snapshots WHERE assistant_id = ?").run(A);
+    built.cooldowns.penalize(B, "failure", "cooldown");
+    await built.scheduler.grantPass();
+    expect(attemptsOf(id).at(-1)?.assistant_id).toBe(manual ? B : C);
+    if (manual) expect(built.tasks.get(id)?.state).toBe("WAITING_RESOURCE");
+    else {
+      await until(() => built.tasks.get(id)?.state === "COMPLETED", "automatic failover to C");
+      expect(attemptsOf(id).map(a => a.assistant_id)).toEqual([A, C]);
+    }
   });
 
   it("a failover goes through the wait and holds the account for its successor, with no compat attempt", async () => {

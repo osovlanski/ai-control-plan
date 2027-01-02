@@ -3,7 +3,7 @@ import type { MissionIdeaSource } from "@agent-plane/core";
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ApiError, api, failureText, type CompositionPreview, type DraftComposition, type MissionPreview, type MissionRequest, type OperatorPlan, type RoutingExplanation, type Workspace } from "./api.js";
 import { composerKey, initialRepo, questionRepo, LAST_REPO_KEY, threadRepo, lostRepo, mentionDecision, newSendKey, parseMention, repoLabel, sandboxedOnMainUser, sendDecision, sendsAsAgentUser, startKeyFor, type MentionTarget } from "./chat-send.js";
-import { launchChoice } from "./launch-choice.js";
+import { launchChoice, routeSelector } from "./launch-choice.js";
 import { agentName } from "./shell/chat-turn.js";
 import { useComposerVoice } from "./composer-voice.js";
 import { DecisionView, Given } from "./Composition.js";
@@ -80,7 +80,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   const [app, setApp] = useState<AskedApp | null>(null);
   const [sourceIdea, setSourceIdea] = useState<MissionIdeaSource>();
   /** One logical Send that passed the guard, kept across a retry so a lost response never makes a second task or run. */
-  const cleared = useRef<{ draft: Draft; confirm: { assistantId: string; compositionDigest: string } } | undefined>(undefined);
+  const cleared = useRef<{ draft: Draft; compositionDigest: string } | undefined>(undefined);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   /** The assistants a leading @mention may name. */
   const [agents, setAgents] = useState<MentionTarget[]>([]);
@@ -166,7 +166,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   /** The goal and override a create sends; a mention error stops before any request. */
   const request = () => {
     if (mention.kind === "error") { setError(mention.message); return undefined; }
-    return { goal: withApp(mention.goal, app), ...(asked ? { overrides: { assistantId: asked } } : {}) };
+    return { goal: withApp(mention.goal, app), ...(app ? { requiredAppId: app.id } : {}), ...(asked ? { overrides: { assistantId: asked } } : {}) };
   };
   const asksFreely = questionRepo(workspace?.repoAllowlist ?? []) !== undefined && !lostRepo(workspace?.repoAllowlist ?? [], conversation?.repoPath ?? null);
   const agentLane = workspace?.execution?.agentUser === true;
@@ -183,7 +183,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   };
   const rememberRepo = (path: string) => { try { window.localStorage.setItem(LAST_REPO_KEY, path); } catch { /* best effort */ } };
 
-  const requestFor = (wanted: Pick<MissionRequest, "goal" | "overrides">, repo: string): MissionRequest => ({
+  const requestFor = (wanted: Pick<MissionRequest, "goal" | "overrides" | "requiredAppId">, repo: string): MissionRequest => ({
     ...wanted,
     constraints: limitLines(constraints),
     repoPath: repo || undefined,
@@ -241,7 +241,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   };
 
   /**
-   * Send (D1): preview, check it (D2, chat-send.ts), then create and start exactly that route with `confirm`.
+   * Send (D1): preview, check it (D2, chat-send.ts), then guard the first press with its digest. Named choices live on the mission.
    * Anything the guard will not start stops at the preview with the reason, and no mission exists. The create
    * and the start carry idempotency keys, so pressing Send again after a failure resumes the same request.
    */
@@ -275,15 +275,15 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
           setNotice(decision.reason);
           return;
         }
-        cleared.current = { draft: { id: previewed.draftId, agentLaneSend, request: mission, key: newSendKey(), created: false }, confirm: decision.confirm };
+        cleared.current = { draft: { id: previewed.draftId, agentLaneSend, request: mission, key: newSendKey(), created: false }, compositionDigest: decision.compositionDigest };
       }
-      const { draft: mission, confirm } = cleared.current;
+      const { draft: mission, compositionDigest } = cleared.current;
       await create(mission);
       rememberRepo(chosen);
       try {
-        await api.start(mission.id, undefined, confirm.compositionDigest, { confirm, idempotencyKey: startKeyFor(mission.key) });
+        await api.start(mission.id, undefined, compositionDigest, { idempotencyKey: startKeyFor(mission.key) });
       } catch (e) {
-        if (e instanceof ApiError && e.reason === "route_changed") {
+        if (e instanceof ApiError && (e.reason === "route_changed" || e.reason === "composition_drift")) {
           await showCreated(mission);
           setNotice("The route changed between the proposal and the start, so nothing started. Review the new route, then run it.");
           return;
@@ -332,9 +332,9 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
     ? composition.preview.outcome : null;
   const noRepository = unrunnable?.status === "skipped" && unrunnable.reason === "no_repository";
   const runsOn = target ?? explanation?.chosen;
+  const appHold = explanation && appDecision(app, composed, { chosen: runsOn });
   const launch = explanation && runsOn
-    // A start without a composition still asks for the clear-task rule's model.
-    ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? explanation.taskClear?.choice?.selector ?? null, workspace?.routing?.appliesEffort === true,
+    ? launchChoice(explanation, runsOn, composed?.specDraft?.model.primary.id ?? routeSelector(explanation, runsOn), workspace?.routing?.appliesEffort === true,
       composed ? composed.modelSelection : explanation.chosen === runsOn ? explanation.modelSelection : undefined) : null;
   const room = candidateRoom(explanation?.candidates.find(c => c.assistantId === runsOn));
   const facts = launch ? [leftText(room), runsOn && agentName(runsOn).toLowerCase() !== runsOn.toLowerCase() ? `account ${runsOn}` : ""].filter(Boolean).join(", ") : "";
@@ -343,7 +343,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   useEffect(() => { if (needsLook) setTechOpen(true); }, [needsLook]);
 
   const startParallel = async (mode: "compare" | "race") => {
-    if (!draft) return;
+    if (!draft || appHold) return;
     setError(null);
     setBusy(true);
     try {
@@ -360,7 +360,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
 
   /** Runs what was previewed. With a composition, the digest the operator saw is what the plane must reproduce. */
   const start = async (assistantId?: string) => {
-    if (!draft) return;
+    if (!draft || appHold) return;
     setError(null);
     setNotice(null);
     setBusy(true);
@@ -419,7 +419,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   const switches = composition.state === "ready" || !!draft?.agentLaneSend;
   const agentsList = explanation && <LaunchAgents explanation={explanation} {...(target ? { target } : {})} switches={switches} busy={busy}
     onPick={id => void (switches ? composeOn(id, id === explanation.chosen) : start(id))}
-    {...(draft?.agentLaneSend && !asAgentUser ? {} : { parallel: { setup: composition.state === "off" || !draft?.request.repoPath ? "none" as const : "own" as const, onStart: mode => void startParallel(mode) } })} />;
+    {...(appHold || (draft?.agentLaneSend && !asAgentUser) ? {} : { parallel: { setup: composition.state === "off" || !draft?.request.repoPath ? "none" as const : "own" as const, onStart: mode => void startParallel(mode) } })} />;
 
   return (
     <div className="shell-intake">
@@ -504,15 +504,18 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
         <div className="shell-ready" role="status">
           {launch && <span className="launch-vessel"><Vessel room={room} /></span>}
           <div className="shell-ready-text">
-            <h2 className="shell-ready-title">{!launch ? "No agent can take this yet" : unrunnable ? `Preview only: would go to ${launch.headline}` : `Ready to send to ${launch.headline}`}</h2>
+            <h2 className="shell-ready-title">{!launch ? "No agent can take this yet" : unrunnable || appHold ? `Preview only: would go to ${launch.headline}` : `Ready to send to ${launch.headline}`}</h2>
             {launch?.note && !unrunnable && <p className="shell-ready-open">{launch.note}</p>}
             {/* The account ID only when it adds something, such as which of two Claude accounts. */}
             {facts && <p>{facts}</p>}
             {target && explanation.chosen && <p>You chose it instead of the suggested {agentName(explanation.chosen) === agentName(target) ? explanation.chosen : agentName(explanation.chosen)}.</p>}
           </div>
-          {explanation.chosen && !unrunnable && <Button onClick={() => void start()} disabled={busy}>Start</Button>}
+          {explanation.chosen && !unrunnable && !appHold && <Button onClick={() => void start()} disabled={busy}>Start</Button>}
         </div>
-        {explanation.chosen && unrunnable && <p className="shell-ready-blocked">{noRepository
+        {appHold?.kind === "preview" && appHold.reason !== notice && <p className="shell-ready-blocked">{appHold.reason}</p>}
+        {!explanation.chosen
+          ? <p className="shell-ready-blocked">Nothing can start: every agent failed a hard filter. See the reasons below.</p>
+          : unrunnable && <p className="shell-ready-blocked">{noRepository
             ? "Every mission here runs in a repository, and this one has none. Choose one in the + menu and send it again."
             : "This mission could not be prepared, so it can't run here. The reason is below."}</p>}
         {notice && <p role="alert" className="shell-drift">{notice}</p>}

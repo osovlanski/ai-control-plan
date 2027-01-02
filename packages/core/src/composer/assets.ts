@@ -5,7 +5,7 @@
  * nothing fits (invariant 7).
  */
 import type { AssetRef, McpAssetRef } from "../composition-types.js";
-import { reviewedAgentForAsset } from "../installed-agents.js";
+import { codexCallableTools, reviewedAgentForAsset } from "../installed-agents.js";
 import { perHarness } from "../runtime-kinds.js";
 import { mcpLaunchProblem, mcpSecretRefs } from "../provisioning.js";
 import { byCodeUnit, overrideWhy, sortedUnique, type RawCandidate, type RawFilter, type RawStage } from "./explain.js";
@@ -164,7 +164,7 @@ export function assetsStage(
     const release = reviewedAgentForAsset(asset.id);
     if (harness === "codex" && (agent || asset.id.startsWith("installed."))) {
       // An opt-in, a lookalike id or a manifest alone cannot authorize a package.
-      if (!release || !agent || !hard.allowlisted || agent.needsApproval ||
+      if (!release || !codexCallableTools(release, inputs.workspacePolicy.approvalMode === "read-only").length || !agent || !hard.allowlisted || agent.needsApproval ||
           agent.id !== release.id || agent.packageDigest !== release.packageDigest ||
           agent.skillId !== "installed.skill:" + release.id || agent.serverId !== "installed." + release.id + ".server" ||
           asset.id !== (asset.kind === "skill" ? agent.skillId : agent.serverId) ||
@@ -172,8 +172,9 @@ export function assetsStage(
             Object.keys(asset.mcp?.env ?? {}).length > 0))) hard.filter ??= "not_allowlisted";
     }
     const matched = agent
-      ? installedIntentMatches(asset.tags, inputs.task.goal)
+      ? installedIntentMatches(asset.tags, inputs.task.assetGoal ?? inputs.task.goal)
       : sortedUnique(asset.tags.filter((t) => wanted.has(t)));
+    if (agent && agent.id === inputs.task.requiredAppId) matched.push("requested-app");
     if (agent && release?.continuesProject && inputs.task.continuingProject) matched.push("project-plan");
     if (agent && (!matched.length || registry.stale ||
         (agent.needsApproval && inputs.workspacePolicy.approvalMode === "read-only"))) {
@@ -195,7 +196,8 @@ export function assetsStage(
   // (per kind) after.
   const ranked = evaluated
     .filter((e) => !e.filter)
-    .sort((a, b) => b.matched.length - a.matched.length || byCodeUnit(a.asset.id, b.asset.id));
+    .sort((a, b) => Number(b.matched.includes("requested-app")) - Number(a.matched.includes("requested-app")) ||
+      b.matched.length - a.matched.length || byCodeUnit(a.asset.id, b.asset.id));
   const chosen: Evaluated[] = [];
   const ofKind = (kind: string) => chosen.filter((c) => c.asset.kind === kind).length;
   for (const e of ranked) {

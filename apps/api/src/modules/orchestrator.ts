@@ -9,6 +9,7 @@ import { QuotaProjection, controllingRetry } from './quota.js';
 import type { Scheduler } from './scheduler.js';
 import { join } from "node:path";
 import type {
+  ComposerOverrides,
   AgentSpec,
   ContextPolicy,
   CompositionDecision,
@@ -72,10 +73,11 @@ import { effectiveStateSql, effectiveUsageJoin, effectiveUsageSql } from "./harn
 import type { CooldownStore } from "./cooldown.js";
 import type { Registry } from "./registry.js";
 import { openFix } from "./result-decisions.js";
-import { persistRoutingDecision, route, routeInputs, routeTask } from "./router.js";
+import { taskKindOf } from "./telemetry.js";
+import { approvalFloor, explainRoute, type RouteOrigin, needsProfile, selectorOffers, persistRoutingDecision, route, routeInputs, routeTask } from "./router.js";
 import { RepositoryBase, type RepositoryStart } from "./repository-base.js";
 import { SiblingBaseError, SiblingBaseResolver } from "./sibling-base.js";
-import { NOT_ISOLATED, fixBaseCommit, reviewRules } from "./review-rules.js";
+import { NOT_ISOLATED, fixBaseCommit, repairSource, reviewRules } from "./review-rules.js";
 import { decideContextContinuation } from "./context-continuation.js";
 import { messagesToCarry } from "./session-input.js";
 import { runSessionRefStored } from "./usage.js";
@@ -170,7 +172,19 @@ export class DirectStartLostError extends Error {
 /** One candidate of an opened group (qcq-04c): its attempt and whether it was granted, queued or refused. */
 export interface OpenedCandidate { slot: number; attemptId: string; assistantId: string; state: "held" | "queued" | "dropped"; account: string | null; reason?: string }
 
+/** Validated start choices only. A web preview digest alone is checked at Start, never replayed. */
+export interface DirectPlan {
+  modelOwner?: AssistantId;
+  confirm?: { assistantId?: string; compositionDigest?: string | null; overrides?: ComposerOverrides; model?: string; privateAlias?: boolean };
+  limits?: Pick<AgentSpec["policy"], "permission" | "budget">;
+}
+
+export function directPlan(json: string | null | undefined): DirectPlan | undefined {
+  return json ? JSON.parse(json) as DirectPlan : undefined;
+}
+
 export interface StartOptions {
+  directPlan?: DirectPlan;
   trigger?: StartTrigger;
   continuation?: Continuation;
   dispatchId?: string;
@@ -229,6 +243,7 @@ export interface StartComposition {
   /** `composer.requireRevision`: a start that cannot persist the revision fails instead of running route-only. */
   readonly required: boolean;
   /** The digest of the composition a fresh compose produced; a reused revision has none. */
+  readonly selectedModel?: string;
   readonly compositionDigest?: string | null;
   bind(workspace: CompositionWorkspace | undefined):
     | { ok: true; compositionRevisionId: string; policy: AgentSpec["policy"] }
@@ -287,7 +302,7 @@ export type DispatchComposition =
  */
 export interface DispatchComposer {
   composeForDispatch(input: {
-    taskId: string; assistantId: string; origin: RecomposeOrigin; routingDecisionId: number;
+    taskId: string; assistantId: string; origin: RecomposeOrigin; routingDecisionId: number; plan?: DirectPlan;
     /** Why this start can never carry a revision (`compositionUnbindable`); the attempt row says so. */
     unbindable?: string;
     /** Compare or race: how many candidates compose together; each gets an equal share of the task's remainder. */
@@ -306,9 +321,12 @@ const DEFAULT_MAX_RUNTIME_MS = 30 * 60 * 1000;
  * a provider limit checkpoints the task and reroutes it to the next eligible
  * assistant, which resumes from the portable handoff package (arch §8).
  */
+export class EntryQuotaBlocked extends Error {}
+
 /** A legacy start's entry refusal. An admission refusal keeps its type: the task holds for an operator instead of failing. */
 const entryError = (entry: { kind: "not_owner" | "refused"; reason: string }): Error =>
   entry.reason === ADMISSION_REFUSAL ? new AdmissionBlocked()
+    : entry.reason === "quota_exhausted" ? new EntryQuotaBlocked(entry.reason)
     : new Error(`Provider entry ${entry.kind === "not_owner" ? "not owned" : "refused"}: ${entry.reason}`);
 
 /** An answer that looks like it holds a secret: nothing of it was stored or sent. */
@@ -345,11 +363,17 @@ export class Orchestrator {
   estimateSnapshots?: { recordAtStart(runId: string, taskId: string, assistantId: string): unknown };
   /** K11 thresholds and task-level bounds; injectable for deterministic tests. */
   contextPolicy?: ContextPolicy;
-  /**
-   * The requested model SELECTOR for a task — the operator's immutable intent,
-   * never re-derived from today's catalog (I-M5). A recovery / scheduler wake of
-   * the same dispatch reuses the committed request instead of calling this.
-   */
+  /** Validate immutable user intent against live offers without substituting a different model. */
+  private assertPinOwners(model: string, targets: AssistantId[], lane: "agent" | "plane"): void {
+    const { owners, catalogs } = selectorOffers(this.config, this.registry.list(), lane, this.now(), model);
+    for (const id of targets) {
+      if (owners.size && !owners.has(id)) throw new Error(`${id} does not advertise the explicit selector ${model}`);
+      const catalog = catalogs.get(id);
+      const refusal = catalog && unavailableModel(catalog, model);
+      if (refusal) throw new Error(refusal);
+    }
+  }
+
   /**
    * The selector this run will REQUEST (CR-33), and which rule chose it. One order, the same
    * `pickModel` the composer's stage 2 uses (decision D2: the task's override wins everywhere):
@@ -380,6 +404,7 @@ export class Orchestrator {
   private requestedModel(taskId: string, assistantId?: AssistantId, routingDecisionRef?: string, compositionRevisionId?: string): LaunchModel | undefined {
     const row = this.tasks.get(taskId);
     const taskOverride = row ? (JSON.parse(row.intent_json) as TaskIntent).overrides?.model : undefined;
+    if (taskOverride && assistantId) this.assertPinOwners(taskOverride, [assistantId], row?.run_as === "agent" ? "agent" : "plane");
     const routeModels = this.routeModels(taskId, assistantId, routingDecisionRef);
     const applied = routeModels?.applied;
     // A task override outranks the revision, so an unoffered revision model does not refuse it.
@@ -889,7 +914,8 @@ export class Orchestrator {
     // is a closed gate, never a second way to acquire a slot — the wake
     // transaction is the only grant — so anything arriving here unclaimed is a
     // defect that fails here instead of running outside the pool's capacity.
-    this.scheduler?.assertLaunchClaim(taskId, options.dispatchId);
+    this.scheduler?.assertLaunchClaim(taskId, options.dispatchId, options.directPlan?.confirm
+      ? { assistantId, attemptId: options.reservedAttemptId } : undefined);
     // P0-2 (§C.2.3): the EARLY autopilot launch check, so a doomed start does no work. It throws
     // the typed `AutopilotLaunchRefused`, which the scheduler parks by its reason. The same check
     // runs again, last, in the session runner (`beforeProviderStart`). Undefined for every task
@@ -900,6 +926,7 @@ export class Orchestrator {
     const composedStart = savedRequest ? !!(JSON.parse(savedRequest) as ExecutionRequest).compositionRevisionId : options.composition !== undefined;
     const autopilotLaunch = this.autopilot?.launchCheck(taskId, options.dispatchId, "early", { composed: composedStart });
     this.assertRevision(taskId, composedStart);
+    if (!composedStart && this.requiresProfile(taskId, assistantId)) throw new Error("This assistant or app requires a composed execution profile");
     if (this.autopilot?.owns(taskId) && options.parallel) throw new Error(`Task ${taskId} is an autopilot task and never runs in parallel`);
     // P0-A2: only the Harness path can launch as the agent user. Any other route would run the
     // provider as the plane user, so it is refused here, before a worktree or a run exists.
@@ -1030,7 +1057,7 @@ export class Orchestrator {
       const project = envelope.repository && !review && this.projectVerification ? this.projectVerification(workdir) : undefined;
       // M2 S6: a dispatch recomposed at the grant persists its revision here, after the worktree
       // identity exists, and the request takes its policy from it, exactly as an operator start does.
-      const composed = this.bindComposition(options.composition, executionTarget, taskRow.branch);
+      const composed = this.bindComposition(taskId, assistantId, options.composition, executionTarget, taskRow.branch);
       const policy = composed
         ? composedExecutionPolicy(composed.policy, { approvalMode: this.approvalBaseline(taskId), maxRuntimeMs: this.maxRuntimeMs },
           this.registry.manifest(assistantId)?.harness)
@@ -1094,7 +1121,7 @@ export class Orchestrator {
       for (const warning of projectVerification.warnings) this.notice(taskId, "warn", warning);
       // M2 S5: the revision is persisted only now, after the worktree identity exists, and the
       // request's approval mode, runtime and caps come from its policy (tighten only).
-      const composed = this.bindComposition(options.composition, executionTarget, taskRow.branch);
+      const composed = this.bindComposition(taskId, assistantId, options.composition, executionTarget, taskRow.branch);
       const policy = composed
         ? composedExecutionPolicy(composed.policy, { approvalMode: this.approvalBaseline(taskId), maxRuntimeMs: this.maxRuntimeMs },
           this.registry.manifest(assistantId)?.harness)
@@ -1133,6 +1160,11 @@ export class Orchestrator {
         },
         (result, sid) => this.settleFromResult(taskId, assistantId, sid, result),
       );
+      // A direct start without an enforced account has no reservation on which to save its confirmation.
+      if (options.directPlan && !options.reservedAttemptId) {
+        this.db.prepare("UPDATE execution_attempts SET launch_plan_json = ? WHERE session_id = ?")
+          .run(JSON.stringify(options.directPlan), runId);
+      }
       this.recordModelSource(taskId, runId, launchModel);
       // `runs.composition_revision_id` is written once, here (M1 attachRun).
       if (composed) options.composition!.attachRun(runId, composed.compositionRevisionId);
@@ -1145,7 +1177,7 @@ export class Orchestrator {
     }
 
     // The legacy path never carries a revision (plan Q4); the attempt row says so.
-    if (options.composition) this.bindComposition(options.composition, undefined, undefined);
+    if (options.composition) this.bindComposition(taskId, assistantId, options.composition, undefined, undefined);
 
     // Same-provider continuation resumes the provider session; cross-provider
     // handoff always starts fresh from the rendered package (arch §7).
@@ -1166,8 +1198,11 @@ export class Orchestrator {
       ...isolation,
       env: { redactionRules: DEFAULT_REDACTION_RULES, maxRuntimeMs: this.maxRuntimeMs },
     };
-    // qcq-04a (packet 2.4.1): the provider-entry commit, after the run spec is built; the adapter call
-    // is the next statement.
+    if (options.directPlan && legacy.attemptId) {
+      this.db.prepare("UPDATE execution_attempts SET launch_plan_json = ? WHERE attempt_id = ?")
+        .run(JSON.stringify(options.directPlan), legacy.attemptId);
+    }
+    // qcq-04a (packet 2.4.1): commit provider entry immediately before calling the adapter.
     const entry = enterProvider(this.db, { attemptId: legacy.attemptId, path: "legacy" });
     if (!entry.ok) throw entryError(entry);
     const handle = await this.legacyCall(entry.attempt.attempt_id, () => priorRef ? adapter.resume(priorRef, runSpec) : adapter.start(runSpec));
@@ -1290,6 +1325,10 @@ export class Orchestrator {
     return (await this.siblingBase.resolve(taskId, repository.path)).baseCommit ?? await this.newWorkBase(repository.path);
   }
 
+  requiresProfile(taskId: string, assistantId?: string): boolean {
+    return needsProfile(this.config, JSON.parse(this.tasks.get(taskId)!.intent_json) as TaskIntent, assistantId);
+  }
+
   /**
    * The last gate of `composer.requireRevision`: callers compose first, and a path that forgot to is
    * refused here, before a worktree, a run or a provider exists. A review's fixed isolation profile
@@ -1303,14 +1342,18 @@ export class Orchestrator {
    * Persists a confirmed composition with the worktree identity, or records why it could not be.
    * Undefined ⇒ the start runs route-only; with `required` it throws instead.
    */
-  private bindComposition(composition: StartComposition | undefined, target: ExecutionTarget | undefined, branch: string | null | undefined) {
-    if (!composition) return undefined;
+  private bindComposition(taskId: string, assistantId: AssistantId, composition: StartComposition | undefined, target: ExecutionTarget | undefined, branch: string | null | undefined) {
+    const required = this.requiresProfile(taskId, assistantId);
+    if (!composition) {
+      if (required) throw new Error("This assistant or app requires a composed execution profile");
+      return undefined;
+    }
     const workspace = target?.kind === "worktree" && branch
       ? { repositoryId: String(target.repositoryId), branch, worktreeId: String(target.worktreeId) }
       : undefined;
     const bound = composition.bind(workspace);
     if (bound.ok) return bound;
-    if (composition.required) throw new Error(`the start requires a composition revision and none was persisted (${bound.reason})`);
+    if (required || composition.required) throw new Error(`the start requires a composition revision and none was persisted (${bound.reason})`);
     return undefined;
   }
 
@@ -1320,18 +1363,18 @@ export class Orchestrator {
    * Undefined without a composer, and for a dispatch whose request is already materialized: its
    * replay re-executes the committed request, revision included, and must not compose again.
    */
-  async recompose(taskId: string, assistantId: string, origin: RecomposeOrigin, routingDecisionRef: string | number, dispatchId?: string): Promise<DispatchComposition | undefined> {
+  async recompose(taskId: string, assistantId: string, origin: RecomposeOrigin, routingDecisionRef: string | number, dispatchId?: string, plan?: DirectPlan): Promise<DispatchComposition | undefined> {
     if (!this.dispatchComposer || reviewRules(this.db, taskId)) return undefined; // a review runs without a composed profile
     if (dispatchId && this.db.prepare('SELECT 1 FROM execution_requests WHERE id = ? AND superseded = 0 AND request_json IS NOT NULL').get(dispatchId)) return undefined;
     const unbindable = this.compositionUnbindable(taskId);
     try {
       return await this.dispatchComposer.composeForDispatch({
-        taskId, assistantId, origin, routingDecisionId: Number(routingDecisionRef), ...(unbindable ? { unbindable } : {}),
+        taskId, assistantId, origin, plan, routingDecisionId: Number(routingDecisionRef), ...(unbindable ? { unbindable } : {}),
       });
     } catch (err) {
       // A composer defect must not strand a dispatch; with requireRevision it must not run without one either.
       this.notice(taskId, "warn", `Recomposition at ${origin} failed: ${message(err)}`);
-      return this.config.composer.requireRevision ? { kind: 'blocked', reason: 'composer_error', pauseKind: 'intervention_required' } : { kind: 'route_only' };
+      return plan?.limits || this.config.composer.requireRevision || this.requiresProfile(taskId, assistantId) ? { kind: 'blocked', reason: 'composer_error', pauseKind: 'intervention_required' } : { kind: 'route_only' };
     }
   }
 
@@ -1850,6 +1893,10 @@ export class Orchestrator {
         .prepare("UPDATE handoffs SET to_run_id = ? WHERE task_id = ? AND checkpoint_id = ? AND to_run_id IS NULL")
         .run(runId, taskId, checkpoint.id);
     } catch (err) {
+      if (err instanceof EntryQuotaBlocked && this.scheduler) {
+        this.scheduler.parkEntryRefused(taskId, "quota_exhausted");
+        return;
+      }
       const envelope = this.tasks.transition(taskId, "WAITING_INPUT", "harness_error");
       this.publishState(taskId, envelope);
       this.notice(taskId, "warn", `Handoff to ${target} failed to start: ${message(err)}`);
@@ -1925,9 +1972,9 @@ export class Orchestrator {
     // (a changed account re-routes, an expired launch holds). No provider ran.
     const entryRefusal = this.entryRefusalOf(sessionId);
     if (entryRefusal) {
-      try { this.scheduler?.parkEntryRefused(taskId, entryRefusal); }
+      try { this.scheduler?.parkEntryRefused(taskId, entryRefusal.reason, entryRefusal.confirmed); }
       catch (err) {
-        this.notice(taskId, "warn", `entry refusal park (${entryRefusal}) failed: ${message(err)}`);
+        this.notice(taskId, "warn", `entry refusal park (${entryRefusal.reason}) failed: ${message(err)}`);
         if (this.tasks.get(taskId)?.state === "RUNNING") this.tasks.transition(taskId, "WAITING_INPUT", "harness_error");
       }
       this.publishState(taskId, this.tasks.envelope(taskId));
@@ -2046,11 +2093,24 @@ export class Orchestrator {
       "Its changes are in this worktree. Find out why the checks fail, correct the work and finish the goal."].join("\n");
   }
 
+  /** Only the most recent unentered direct attempt can authorize a retry. Never expose overrides to the client. */
+  retryPlan(taskId: string): DirectPlan | undefined {
+    const task = this.tasks.get(taskId);
+    if (task?.state !== "WAITING_INPUT" || task.pause_kind !== "intervention_required" || task.mode !== "single") return;
+    const last = this.db.prepare(`SELECT kind, exit_proof, launch_plan_json FROM execution_attempts
+      WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`).get(taskId) as
+      { kind: string; exit_proof: string; launch_plan_json: string | null } | undefined;
+    if (last?.kind !== "direct" || last.exit_proof !== "never_entered") return;
+    const plan = directPlan(last.launch_plan_json);
+    return plan?.confirm ? plan : undefined;
+  }
+
   /** The reason this session's attempt was refused at provider entry, when it is one the plane parks by. */
-  private entryRefusalOf(sessionId: string): (typeof PARKED_ENTRY_REFUSALS)[number] | undefined {
+  private entryRefusalOf(sessionId: string) {
     const a = new AttemptStore(this.db).forSession(sessionId);
     if (a?.state !== "dropped") return undefined;
-    return PARKED_ENTRY_REFUSALS.find((r) => a.reason === `provider entry refused: ${r}`);
+    const reason = PARKED_ENTRY_REFUSALS.find((r) => a.reason === `provider entry refused: ${r}`);
+    return reason && { reason, confirmed: !!directPlan(a.launch_plan_json)?.confirm };
   }
 
   /** A settled session's typed park. If the wait cannot be written, the task holds for an operator rather than staying RUNNING with nothing behind it. */
@@ -2328,6 +2388,7 @@ export class Orchestrator {
   async handoff(taskId: string, to?: AssistantId, ticket?: TaskTicket): Promise<HandoffResult> {
     const row = this.tasks.get(taskId);
     if (!row) throw new Error(`Unknown task ${taskId}`);
+    if (this.retryPlan(taskId)) throw new Error("This start has saved choices. Try again or name a different agent for the handoff.");
     if (this.handoffsInFlight.has(taskId)) throw new Error(`Task ${taskId} already has a pending manual continuation: another handoff is in progress`);
     this.assertNoMixedOwnership(taskId);
     const moveUpWait = this.moveUpWait(taskId);
@@ -2628,6 +2689,18 @@ export class Orchestrator {
     }) + (source ? this.restartHint(taskId, source) : "");
   }
 
+  /** Re-evaluate a queued automatic route. Repeated sweeps without an alternative write nothing. */
+  quotaAlternative(taskId: string, origin: RouteOrigin, exhausted: string, from?: AssistantId) {
+    const deps = this.routeDeps(taskId);
+    const inputs = routeInputs(deps, taskId, origin, { exclude: exhausted });
+    // A queued failover still excludes its source, even if that cooldown has since expired.
+    if (from) inputs.candidates = inputs.candidates.filter(c => c.id !== from);
+    const base = route(inputs.request, inputs.candidates);
+    if (!base.chosen) return undefined;
+    const explanation = explainRoute(deps, inputs, base, origin);
+    return { assistantId: base.chosen, routingDecisionId: persistRoutingDecision(this.db, taskId, explanation) };
+  }
+
   routeTask(taskId: string, origin: 'intake' | 'wake' | 'run-now' | 'failover' | 'context-yield', options: { exclude?: string; handedOff?: boolean; override?: AssistantId; heldOn?: string; dispatchId?: string } = {}) {
     return routeTask(this.routeDeps(taskId), taskId, origin, options);
   }
@@ -2689,7 +2762,14 @@ export class Orchestrator {
   private approvalBaseline(taskId: string): ApprovalMode {
     const workspace = this.config.policy.approvalMode;
     if (workspace === "read-only" || reviewRules(this.db, taskId)) return "read-only";
-    return this.tasks.get(taskId)?.run_as === "agent" && this.autopilot?.owns(taskId) ? this.config.autopilot.approvalMode : workspace;
+    const row = this.tasks.get(taskId);
+    if (!row) return this.unattended(taskId) ? this.config.autopilot.approvalMode : workspace;
+    const unattended = this.unattended(taskId);
+    const baseline = unattended ? this.config.autopilot.approvalMode : workspace;
+    const source = repairSource(this.db, taskId);
+    if (!this.config.composer.enabled && !source) return baseline;
+    const floor = approvalFloor(this.config, JSON.parse(row.intent_json) as TaskIntent, source?.task_kind ?? taskKindOf(row), baseline, source);
+    return unattended && !source && floor !== "read-only" ? baseline : floor;
   }
 
   async respondApproval(taskId: string, requestId: string, approved: boolean, ticket?: TaskTicket, reply: ApprovalReply = {}): Promise<void> {
@@ -2949,8 +3029,13 @@ export class Orchestrator {
 
     // With the composer on, every candidate composes its own revision before anything starts, so
     // a blocked candidate (no budget left, requireRevision) starts none and leaves the task fresh.
+    const pin = (JSON.parse(row.intent_json) as TaskIntent).overrides?.model;
+    if (pin) this.assertPinOwners(pin, assistantIds, row.run_as === "agent" ? "agent" : "plane");
     const unbindable = this.parallelUnbindable(taskId);
     if (!this.dispatchComposer) this.assertRevision(taskId, false);
+    if ((!this.dispatchComposer || unbindable) && assistantIds.some(id => this.requiresProfile(taskId, id))) {
+      throw new Error("This comparison needs a composed profile for every required app and native assistant");
+    }
     if (unbindable && this.config.composer.requireRevision) {
       throw new Error(`composer.requireRevision is on and a ${mode} start cannot carry a revision (${unbindable})`);
     }
@@ -3022,12 +3107,22 @@ export class Orchestrator {
           // Without enforcement there is no slot to read: a race that already has its winner starts nothing more
           // (#317 review N2). A compare keeps starting its candidates whatever the others did.
           if (mode === "race" && isTerminal(this.tasks.get(taskId)?.state ?? "CREATED")) continue;
-          const { runId } = await this.startTask(taskId, assistantId, {
-            parallel: true,
-            worktree: worktrees.get(assistantId),
-            ...(slot ? { candidateAttemptId: slot.attemptId } : {}),
-          });
-          started.push({ runId, assistantId });
+          try {
+            const { runId } = await this.startTask(taskId, assistantId, {
+              parallel: true,
+              worktree: worktrees.get(assistantId),
+              ...(slot ? { candidateAttemptId: slot.attemptId } : {}),
+            });
+            started.push({ runId, assistantId });
+          } catch (error) {
+            if (!(error instanceof EntryQuotaBlocked)) throw error;
+            this.notice(taskId, "warn", `${assistantId} was unavailable at entry and did not start.`);
+          }
+        }
+        if (!started.length) {
+          // Queued candidates still own their places. Only an empty group settles.
+          await this.settleGroupIfDone(taskId, mode);
+          if (!opened) throw new EntryQuotaBlocked("No candidate could start because of quota or cooldown.");
         }
       }
     } catch (err) {
@@ -3144,9 +3239,9 @@ export class Orchestrator {
       repositoryId: identity.repositoryId,
       worktreeId: identity.worktreeId,
     };
-    const composed = this.bindComposition(plan.composition, target, wt.branch);
+    const composed = this.bindComposition(taskId, assistantId, plan.composition, target, wt.branch);
     const policy = composed
-      ? composedExecutionPolicy(composed.policy, { approvalMode: this.config.policy.approvalMode, maxRuntimeMs: this.maxRuntimeMs },
+      ? composedExecutionPolicy(composed.policy, { approvalMode: this.approvalBaseline(taskId), maxRuntimeMs: this.maxRuntimeMs },
         this.registry.manifest(assistantId)?.harness)
       : undefined;
     return { assistantId, plan, wt, target, composed, policy };
@@ -3176,7 +3271,7 @@ export class Orchestrator {
         workdir: wt.worktreePath,
         worktree: { repoPath: repository.path, branch: wt.branch, worktreePath: wt.worktreePath, baseRef: wt.baseRef },
         target,
-        approvalMode: policy?.approvalMode ?? this.config.policy.approvalMode,
+        approvalMode: this.effectiveApproval(taskId, policy?.approvalMode),
         maxRuntimeMs: policy?.maxRuntimeMs ?? this.maxRuntimeMs,
         approvalWaitMs: approvalWaitMsFor(this.config),
         verificationMs: VERIFICATION_LIMIT_MS,

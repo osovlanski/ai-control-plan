@@ -2287,3 +2287,8 @@ The owner approved a shadow trial on real tasks and let Claude build it in place
 ## 2027-01-01 — A.6 native dependency evidence for project tests (PROPOSED)
 
 The standing frozen-install approval establishes which install a provider may request. It says nothing about whether a particular native addon is necessary for the root test or usable in a session. A candidate can produce the same loader error by changing an import, and loading the addon to check it would execute candidate code. The proposed workspace pin therefore attests to the prerequisite independently. Only a defect already observable before the provider starts can block the test this way. An install performed during the session has no such baseline.
+## 2027-01-01: Optional composition and explicit requirements (PROPOSED)
+
+The optional-revision fallback previously treated an unenforceable approval like an unavailable renderer. API 2.89 keeps the risk floor even without a renderer and refuses an unmet permission. A named app is a durable requirement for both halves of the approved pair. Native Codex currently relays no MCP approval, so a package with no reviewed callable tools cannot qualify. This grants no further tool permissions. The bilingual tag candidate stays in evaluation.
+
+The owner chose to refuse splits of app-bound missions until a part can declare which app it needs. Before provider entry, only an automatic single route may change accounts on quota exhaustion. Preserve confirmed starts and compare or race candidates.

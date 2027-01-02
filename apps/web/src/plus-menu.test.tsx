@@ -6,7 +6,7 @@ import { agentChoice, appDecision, appLabel, appOff, lastMission, limitLines, pr
 import { PlusMenu } from "./PlusMenu.js";
 
 const DIY = { id: "diy", name: "DIY Agent" };
-const composed = (...ids: string[]) => ({ specDraft: { assets: { skills: ids.map(id => ({ id, digest: "d", allowlisted: true })), mcp_servers: [], subagents: [] } } }) as unknown as DraftComposition;
+const composed = (...ids: string[]) => ({ specDraft: { assets: { skills: ids.map(id => ({ id, digest: "d", allowlisted: true })), mcp_servers: ids.map(id => ({ id: id.replace("installed.skill:", "installed.") + ".server" })), subagents: [] } } }) as unknown as DraftComposition;
 
 describe("an app asked for in the + menu", () => {
   it("is named in the last line, so the plane matches it and the title stays what was asked", () => {
@@ -19,7 +19,9 @@ describe("an app asked for in the + menu", () => {
     const chosen = { chosen: "personal-codex" };
     expect(appDecision(null, null, chosen)).toBeUndefined();
     expect(appDecision(DIY, composed("installed.skill:diy"), chosen)).toBeUndefined();
-    for (const without of [null, { specDraft: null }, composed("installed.skill:zuzim")]) {
+    const missingServer = composed("installed.skill:diy");
+    missingServer.specDraft!.assets.mcp_servers = [];
+    for (const without of [missingServer, null, { specDraft: null }, composed("installed.skill:zuzim")]) {
       const stop = appDecision(DIY, without, chosen);
       expect(stop?.kind === "preview" && stop.reason).toMatch(/asked for DIY, and on Codex .*nothing started/);
     }

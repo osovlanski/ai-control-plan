@@ -44,7 +44,10 @@ describe.each([false,true])('K2 Harness=%s', harness => {
     s.attach(id, { kind: 'time', notBefore: until(-1) });
     await expect(s.runNow(id)).rejects.toThrow('crash');
     const before = db.prepare('SELECT * FROM execution_requests').all();
-    built.cooldowns.penalize(A, 'limit', 'changed after committed route');
+    // Ranking drift is advisory. A real quota blocker is covered separately below.
+    const observe = db.prepare('INSERT INTO quota_snapshots(assistant_id,window,used_percent,source,observed_at) VALUES(?,?,?,?,?)');
+    observe.run(A, '5h', 90, 'runtime-probe', until(-1));
+    observe.run(B, '5h', 10, 'runtime-probe', until(-1));
     const startA = vi.spyOn(built.registry.adapter(A), 'start');
     const startB = vi.spyOn(built.registry.adapter(B), 'start');
     await built.orchestrator.reconcileOnBoot(); await scheduler().reconcileOnBoot();
@@ -55,6 +58,32 @@ describe.each([false,true])('K2 Harness=%s', harness => {
     expect(after).toHaveLength(1);
     if (phase === 'materialized') expect(after).toEqual(before);
   });
+  it.each(['routed','materialized'] as const)('rechecks an exhausted grant at %s and enters once after reset', async phase => {
+    await boot(harness);
+    const s = scheduler(async p => { if (p === phase) throw new Error('crash'); });
+    const id = built.tasks.create({ goal: 'finish this' }).taskId;
+    s.attach(id, { kind: 'time', notBefore: until(-1) });
+    await expect(s.runNow(id)).rejects.toThrow('crash');
+    built.cooldowns.penalize(A, 'limit', 'changed after committed route', until(60_000));
+    const startA = vi.spyOn(built.registry.adapter(A), 'start');
+    const startB = vi.spyOn(built.registry.adapter(B), 'start');
+    const restored = scheduler();
+    await built.orchestrator.reconcileOnBoot();
+    await restored.reconcileOnBoot();
+    await state(id, 'WAITING_RESOURCE');
+    expect(startA).not.toHaveBeenCalled();
+    expect(startB).not.toHaveBeenCalled();
+    expect(db.prepare('SELECT 1 FROM resource_claims WHERE released_at IS NULL').all()).toEqual([]);
+    const requests = () => db.prepare('SELECT 1 FROM execution_requests WHERE superseded = 0').all();
+    expect(requests()).toEqual([]);
+    built.cooldowns.clear(A);
+    await restored.runNow(id);
+    await state(id, 'COMPLETED');
+    expect(startA).toHaveBeenCalledTimes(1);
+    expect(startB).not.toHaveBeenCalled();
+    expect(requests()).toHaveLength(1);
+  });
+
   it.each(['routed','materialized'] as const)('cancel at %s never permits a later start', async phase => {
     await boot(harness);
     const s = scheduler(async p => { if (p === phase) await s.cancel(id); });

@@ -3,7 +3,9 @@
  * `reviews.ts` so the router and the orchestrator read one small module, and there is one selector:
  * the router picks the reviewer, these are only two more hard filters it applies.
  */
-import type { CapabilityManifest, TaskIntent } from "@agent-plane/core";
+import type { CapabilityManifest, TaskIntent, TaskKind } from "@agent-plane/core";
+import type { ApprovalMode } from "../config.js";
+import { stricterApproval } from "./harness/control-plane-bridge.js";
 import type { Db } from "../db/index.js";
 
 export type ModelVendor = "anthropic" | "openai";
@@ -41,8 +43,27 @@ export function fixBaseCommit(db: Db, taskId: string): string | undefined {
     ?? checkFix(db, taskId)?.base_sha;
 }
 /** API 2.85: a try to fix a followed mission's failed checks, with what was left of that mission's caps. Undefined for every other task. */
-export function checkFix(db: Db, taskId: string): { base_sha: string; max_tokens: number | null; max_cost_usd: number | null } | undefined {
-  return db.prepare("SELECT base_sha, max_tokens, max_cost_usd FROM mission_follow_fixes WHERE fix_task_id = ?").get(taskId) as ReturnType<typeof checkFix>;
+export function checkFix(db: Db, taskId: string): { task_id: string; base_sha: string; max_tokens: number | null; max_cost_usd: number | null } | undefined {
+  return db.prepare("SELECT task_id, base_sha, max_tokens, max_cost_usd FROM mission_follow_fixes WHERE fix_task_id = ?").get(taskId) as ReturnType<typeof checkFix>;
+}
+
+/** Fixes can themselves be reviewed. Diagnostics belong in the prompt, never in app or risk matching.
+ * Carry the strictest permission actually requested along the chain, including start-only overrides. */
+export function repairSource(db: Db, taskId: string) {
+  const parent = db.prepare(`SELECT id, goal, task_kind FROM tasks WHERE id IN (
+    SELECT task_id FROM mission_follow_fixes WHERE fix_task_id = ?
+    UNION ALL SELECT r.target_task_id FROM task_review_fixes f JOIN task_reviews r ON r.id = f.review_id WHERE f.fix_task_id = ?)`);
+  let source: { id: string; goal: string; task_kind: TaskKind | null } | undefined;
+  let permission: ApprovalMode = "auto-approve";
+  for (;;) {
+    const row = parent.get(taskId, taskId) as typeof source;
+    if (!row) return source && { ...source, permission };
+    taskId = row.id;
+    source = row;
+    const modes = db.prepare("SELECT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id = ? AND superseded = 0")
+      .pluck().all(taskId) as ApprovalMode[];
+    for (const mode of modes) permission = stricterApproval(permission, mode);
+  }
 }
 
 /** The work a review reads, as it was first asked for: a fix round's goal lists findings, so its size comes from the task it fixes. */

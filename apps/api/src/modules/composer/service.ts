@@ -38,10 +38,11 @@ import type { ShadowAttempt } from "../asset-shadow.js";
 import type { BundledComposition } from "../bundle-request.js";
 import type { MemoryShadowAttempt } from "../memory-federation.js";
 import { CompositionStore } from "../composition.js";
-import type { CompositionWorkspace, DispatchComposer, DispatchComposition, RecomposeOrigin, StartComposition } from "../orchestrator.js";
+import type { CompositionWorkspace, DirectPlan, DispatchComposer, DispatchComposition, RecomposeOrigin, StartComposition } from "../orchestrator.js";
 import type { RegistryFederation } from "../registry-federation.js";
-import { checkFix } from "../review-rules.js";
-import type { RouteDeps } from "../router.js";
+import { stricterApproval } from "../harness/control-plane-bridge.js";
+import { checkFix, repairSource } from "../review-rules.js";
+import { needsProfile, type RouteDeps } from "../router.js";
 import { draftReader, type TaskRow } from "../tasks.js";
 import { TaskAccounting } from "./accounting.js";
 import { AdapterProvisioningPort, CockpitBundlePort, RouteHarnessModelPort, type PinnedRoute } from "./ports.js";
@@ -252,10 +253,10 @@ export class ComposerService implements DispatchComposer {
    * `refused` has written its routing row and, except `composed` (whose binding writes it with
    * the revision), its attempt row.
    */
-  async start(taskId: string, overrides: ComposerOverrides | undefined, compositionDigest: string | undefined): Promise<StartComposeResult> {
+  async start(taskId: string, overrides: ComposerOverrides | undefined, compositionDigest: string | undefined, limits?: DirectPlan["limits"]): Promise<StartComposeResult> {
     const refused = this.runtimeOverrideRefusal(overrides);
     if (refused) return { kind: "refused", error: "override refused", reason: refused };
-    const composed = await this.compose(taskId, overrides, { mode: "start", origin: "operator" });
+    const composed = await this.compose(taskId, overrides, { mode: "start", origin: "operator" }, undefined, undefined, compositionDigest ? undefined : limits);
     const { result, harnessModel } = composed;
     const outcome = result.outcome;
     if (outcome.status === "failed" && outcome.reason === "override_refused") {
@@ -293,7 +294,7 @@ export class ComposerService implements DispatchComposer {
       explanation,
       binding: new StartBinding(this, {
         taskId, origin: START_ORIGIN, routingDecisionId, inputsDigest, compositionDigest: result.compositionDigest,
-        required: this.config.composer.requireRevision || overrides?.policy?.budget?.max_runtime_ms !== undefined,
+        required: !!limits || this.config.composer.requireRevision || needsBoundOverride(overrides),
         specDraft: result.specDraft, decision: result.decision, bundle: rendered, ...(baseCommit !== undefined ? { baseCommit } : {}), shadow: shadowSource(composed),
       }),
     };
@@ -362,12 +363,14 @@ export class ComposerService implements DispatchComposer {
    * row, except `compose` with a new revision, whose binding writes it with the revision.
    */
   async composeForDispatch(input: {
+    plan?: DirectPlan;
     taskId: string; assistantId: string; origin: RecomposeOrigin; routingDecisionId: number; unbindable?: string;
     /** Compare or race: how many candidates compose together and share the task's remainder. */
     budgetShare?: number;
   }): Promise<DispatchComposition> {
     const { taskId, assistantId, origin, routingDecisionId } = input;
-    const required = this.config.composer.requireRevision;
+    const required = !!input.plan?.limits || needsBoundOverride(input.plan?.confirm?.overrides) || this.config.composer.requireRevision ||
+      needsProfile(this.config, JSON.parse(this.deps.tasks.get(taskId)!.intent_json) as TaskIntent, assistantId);
     if (input.unbindable) {
       this.insertAttempt({ taskId, origin, routingDecisionId, compositionDigest: null, inputsDigest: null, outcome: "skipped", reason: input.unbindable });
       return required ? { kind: "blocked", reason: input.unbindable, pauseKind: "intervention_required" } : { kind: "route_only" };
@@ -393,7 +396,8 @@ export class ComposerService implements DispatchComposer {
     const explanation = JSON.parse(row.explanation) as PinnedRoute["explanation"];
     if (String(explanation.chosen) !== assistantId) throw new Error(`composer: routing decision ${routingDecisionId} chose ${String(explanation.chosen)}, not ${assistantId}`);
 
-    const composed = await this.compose(taskId, undefined, { mode: "start", origin }, { routingDecisionId, explanation }, input.budgetShare);
+    const composed = await this.compose(taskId, input.plan?.confirm?.overrides, { mode: "start", origin }, { routingDecisionId, explanation },
+      input.budgetShare, input.plan?.confirm?.compositionDigest ? undefined : input.plan?.limits);
     const { result } = composed;
     const outcome = result.outcome;
     const inputsDigest = composerInputsDigest(composed.inputs, { sha256 });
@@ -402,6 +406,7 @@ export class ComposerService implements DispatchComposer {
       const attempt = this.insertAttempt({ taskId, origin, routingDecisionId, compositionDigest: null, inputsDigest, outcome: status, reason });
       this.shadow(attempt.attemptId, taskId, shadowSource(composed));
       // No budget left is a policy answer, not a missing dependency: running route-only would spend past the cap.
+      if (reason === "policy_unenforceable") return { kind: "blocked", reason, pauseKind: "intervention_required" };
       if (reason === "budget_exhausted") return { kind: "blocked", reason, pauseKind: "budget_exhausted" };
       return required ? { kind: "blocked", reason, pauseKind: "intervention_required" } : { kind: "route_only" };
     }
@@ -430,7 +435,7 @@ export class ComposerService implements DispatchComposer {
   }
 
   /** Runs the pipeline over fresh ports; on a stale pin, one registry sync and one recompose (§2 stage 4). */
-  private async compose(taskId: string, overrides: ComposerOverrides | undefined, confirm: ConfirmInput, pinned?: PinnedRoute, budgetShare?: number): Promise<Composed> {
+  private async compose(taskId: string, overrides: ComposerOverrides | undefined, confirm: ConfirmInput, pinned?: PinnedRoute, budgetShare?: number, limits?: DirectPlan["limits"]): Promise<Composed> {
     const routeOptions = this.config.models.costRouting && overrides?.policy ? {
       maxCostUsd: overrides.policy.budget?.max_cost_usd,
       approvalMode: overrides.policy.permission ? toApprovalMode(overrides.policy.permission) : undefined,
@@ -441,13 +446,13 @@ export class ComposerService implements DispatchComposer {
       : new RouteHarnessModelPort(this.deps, taskId, "intake", routeOptions);
     const bundle = new CockpitBundlePort(this.deps.bundled, this.unstored);
     const ports = { harnessModel, bundle, provisioning: new AdapterProvisioningPort(this.deps) };
-    let inputs = await this.inputs(taskId, overrides, harnessModel, confirm, budgetShare);
+    let inputs = await this.inputs(taskId, overrides, harnessModel, confirm, budgetShare, limits);
     let result = await runComposer(inputs, ports, { sha256 });
     let resynced = false;
     if (result.outcome.status === "failed" && result.outcome.reason === "not_found" && this.config.registry.cockpit.enabled) {
       await this.deps.federation.sync();
       resynced = true;
-      inputs = await this.inputs(taskId, overrides, harnessModel, confirm, budgetShare);
+      inputs = await this.inputs(taskId, overrides, harnessModel, confirm, budgetShare, limits);
       result = await runComposer(inputs, ports, { sha256 });
     }
     return { inputs, result, harnessModel, bundle, resynced };
@@ -570,7 +575,7 @@ export class ComposerService implements DispatchComposer {
 
   // ---- inputs ---------------------------------------------------------------
 
-  private async inputs(taskId: string, overrides: ComposerOverrides | undefined, harnessModel: RouteHarnessModelPort, confirm: ConfirmInput, budgetShare?: number): Promise<ComposerInputs> {
+  private async inputs(taskId: string, overrides: ComposerOverrides | undefined, harnessModel: RouteHarnessModelPort, confirm: ConfirmInput, budgetShare?: number, limits?: DirectPlan["limits"]): Promise<ComposerInputs> {
     const row = this.deps.tasks.get(taskId)!;
     const intent = JSON.parse(row.intent_json) as TaskIntent;
     const registry = await this.registryView();
@@ -607,6 +612,11 @@ export class ComposerService implements DispatchComposer {
     const left = checkFix(this.db, taskId);
     if (left?.max_tokens != null) budget.max_tokens = Math.min(budget.max_tokens ?? left.max_tokens, left.max_tokens);
     if (left?.max_cost_usd != null) budget.max_cost_usd = Math.min(budget.max_cost_usd ?? left.max_cost_usd, left.max_cost_usd);
+    // Recompose with current policy, never more authority or spend than the original start.
+    for (const key of ["max_tokens", "max_cost_usd", "max_runtime_ms"] as const) {
+      const cap = limits?.budget[key];
+      if (cap !== undefined) budget[key] = Math.min(budget[key] ?? cap, cap);
+    }
     const config: ComposerConfig = {
       maxSkills: composer.assets.maxSkills,
       maxMcpServers: composer.assets.maxMcpServers,
@@ -618,9 +628,15 @@ export class ComposerService implements DispatchComposer {
       policy: { riskPermission: { ...composer.policy.riskPermission }, permitAmbient: composer.policy.permitAmbient, permitPartial: composer.policy.permitPartial },
       budget,
     };
-    const storedKind = row.task_kind !== null && (TASK_KINDS as readonly string[]).includes(row.task_kind) ? (row.task_kind as TaskKind) : undefined;
+    const source = repairSource(this.db, taskId);
+    const kind = source?.task_kind ?? row.task_kind;
+    const storedKind = kind !== null && (TASK_KINDS as readonly string[]).includes(kind) ? (kind as TaskKind) : undefined;
+    let approval = this.workspaceApprovalMode(taskId, row.run_as);
+    if (limits) approval = stricterApproval(approval, toApprovalMode(limits.permission));
     return {
       task: { id: taskId, goal: intent.goal,
+        ...(source ? { assetGoal: source.goal } : {}),
+        ...(intent.requirements?.appId ? { requiredAppId: intent.requirements.appId } : {}),
         ...(/^save it[.!]?$/i.test(intent.goal.trim()) && row.conversation_digest?.includes("project-plan") ? { continuingProject:true } : {}), constraints: intent.constraints ?? [], ...(storedKind ? { storedKind } : {}) },
       repoSignals: await repoSignalsForTask({ tasks: this.deps.tasks, config: this.config }, taskId,
         (budgetShare === undefined ? this.deps.plannedBase : undefined) ?? (async () => this.deps.newWorkBase?.(intent.repository!.path))),
@@ -628,7 +644,7 @@ export class ComposerService implements DispatchComposer {
       optIns: this.optIns(taskId),
       environment: this.environment(registry),
       config,
-      workspacePolicy: { policyId: WORKSPACE_POLICY_ID, approvalMode: this.workspaceApprovalMode(taskId, row.run_as), toolAllowlist: [] },
+      workspacePolicy: { policyId: WORKSPACE_POLICY_ID, approvalMode: source ? stricterApproval(approval, source.permission) : approval, toolAllowlist: [] },
       // What the task's runs have settled so far (S6): a failover revision gets only the remainder.
       consumed: this.accounting.consumption(taskId),
       ...(budgetShare !== undefined ? { budgetShare: { candidates: budgetShare } } : {}),
@@ -732,6 +748,11 @@ export class StartBinding implements StartComposition {
 
   get baseCommit(): string | undefined { return this.data.baseCommit; }
   get required(): boolean { return this.data.required; }
+  get selectedModel(): string { return this.data.specDraft.model.primary.id; }
+  get limits() {
+    const { permission, budget } = this.data.specDraft.policy;
+    return { permission, budget };
+  }
   get compositionDigest(): string { return this.data.compositionDigest; }
   /** The attempt this start recorded, once `bind` ran. */
   get attempt(): StartAttempt | undefined { return this.recorded; }
@@ -784,6 +805,11 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 const MAX_LIST = 128;
 const MAX_STRING = 256;
+
+/** A route-only start cannot carry these user requirements through a rebind. */
+export function needsBoundOverride(overrides?: ComposerOverrides): boolean {
+  return !!(overrides?.policy || overrides?.intent || overrides?.harness_model?.model || overrides?.assets || overrides?.context);
+}
 
 /**
  * Parses the compose body's `overrides`. Shape only: unknown keys and wrong types are a 400 here;

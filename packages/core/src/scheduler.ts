@@ -15,7 +15,7 @@ export interface TaskIntent {
    * context window turns unknown capacity from advisory into an exclusion:
    * "we do not know" is not "big enough".
    */
-  requirements?: { minContextTokens?: number };
+  requirements?: { minContextTokens?: number; appId?: string };
   /**
    * API 2.60: the task exists to change files, so a completed run that changed none did not do it. Set on the
    * code and tests parts of an approved plan. Absent means nothing is claimed, never that no change is expected.

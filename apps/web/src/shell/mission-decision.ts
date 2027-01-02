@@ -20,10 +20,10 @@ export interface Pause {
   lead: string;
   rest: string;
   /** What the button does. None: the step is somewhere else, or belongs to another part of the page. */
-  step: "again" | "restart" | "handoff" | "compare" | "details" | null;
+  step: "retry" | "again" | "restart" | "handoff" | "compare" | "details" | null;
 }
 
-type Waiting = Pick<TaskDetail, "state" | "pause_kind" | "runs" | "wait" | "schedulerEnabled">;
+type Waiting = Pick<TaskDetail, "state" | "pause_kind" | "runs" | "wait" | "schedulerEnabled" | "retryStart">;
 
 const AGAIN = new Set(["limit", "provider_unavailable", "no_candidate", "harness_error", "window_replan"]);
 const PAUSES: Readonly<Record<string, [lead: string, rest: string, step?: Pause["step"]]>> = {
@@ -49,6 +49,9 @@ const firstLine = (text: string) => text.trim().split("\n")[0]!.trim();
 export function missionDecision(detail: Waiting, verification: VerificationView | null): FinishedResult | Pause | null {
   const { state, pause_kind: kind, runs } = detail;
   if (state !== "WAITING_INPUT" || !kind || kind === "approval_pending") return null;
+  if (kind === "intervention_required" && detail.retryStart) {
+    return { kind: "pause", lead: "The selected agent couldn’t start.", rest: "Try again when it’s available. Your model and permissions will stay the same.", step: "retry" };
+  }
   const run = runs.at(-1);
   if (kind === "verification_failed" && run?.ended_at) {
     const unmet = (verification?.checks ?? []).filter(c => c.required && !["passed", "skipped"].includes(verificationCheckView(c).label));

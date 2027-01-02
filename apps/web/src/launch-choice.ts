@@ -2,6 +2,14 @@ import type { ModelReadout, RoutingExplanation } from "./api.js";
 import { modelName, modelWhy } from "./model-why.js";
 import { agentName } from "./shell/chat-turn.js";
 
+/** Without a revision the CLI picks its own default. Project only the winning rule for this target. */
+export function routeSelector(route: RoutingExplanation, assistant: string): string | null {
+  if (route.chosen !== assistant) return null;
+  const selection = route.modelSelection;
+  if (selection) return selection.source === "default" || selection.source === "unrecorded" ? null : selection.selector;
+  return route.taskClear?.choice?.selector ?? route.taskSize?.selector ?? null;
+}
+
 /**
  * Who would run a mission, in one line, before it starts. `headline` names only what the start really fixes.
  * `note` says why that model, then what the agent decides for itself, with what its recent runs used when they agree: an
@@ -14,11 +22,11 @@ export function launchChoice(explanation: RoutingExplanation, assistantId: strin
   const planned = recommendation?.effortPlan?.choices.find(c => c.assistantId === assistantId);
   const size = explanation.taskSize;
   // Another model than the clear rule's means that something outranked it.
-  const clear = model && explanation.taskClear?.choice?.selector === model && explanation.chosen === assistantId ? explanation.taskClear.choice : undefined;
+  const clear = (!selection || selection.source === "task-clear") && model && explanation.taskClear?.choice?.selector === model && explanation.chosen === assistantId ? explanation.taskClear.choice : undefined;
   // Only a workspace pin, a planned level the plane hands to Claude Code, or a level that belongs to the
   // model its size chose, reaches the run.
   const effort = appliesEffort && clear ? clear.effort
-    : appliesEffort && model && size?.effort && size.selector === model && explanation.chosen === assistantId ? size.effort
+    : appliesEffort && (!selection || selection.source === "task-size") && model && size?.effort && size.selector === model && explanation.chosen === assistantId ? size.effort
     : planned?.basis === "workspace-config" || (appliesEffort && planned?.basis === "profile-rule" && planned.ladder === "claude-code")
     ? planned.effort ?? null : null;
   const observed = model ? recommendation?.candidates.find(c => c.assistantId === assistantId && c.selector === model)?.identity.effort : undefined;

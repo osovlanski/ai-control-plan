@@ -37,6 +37,9 @@ export type RepoSignals =
 export interface ComposerTask {
   id: string;
   goal: string;
+  /** A repair may quote diagnostic text. Only the original request can match installed tags or determine risk. */
+  assetGoal?: string;
+  requiredAppId?: string;
   constraints: readonly string[];
   /** The stored `tasks.task_kind` (classifier v1). Absent on a pre-031 task: v1 labels it at read time. */
   storedKind?: TaskKind;

@@ -179,12 +179,16 @@ describe("composer routing policy", () => {
     approvalMode: ResolvedConfig["policy"]["approvalMode"],
     policy: Partial<Pick<ResolvedConfig["composer"]["policy"], "permitPartial" | "permitAmbient">> = {},
     profiled = false,
+    withRepo = false,
+    single = true,
   ) {
     const home = mkdtempSync(join(tmpdir(), "router-composer-"));
     const db = openDb(":memory:");
     try {
       const config = loadConfig({ AGENT_PLANE_HOME: home });
       config.composer.enabled = true;
+      config.execution.harnessModes.single = single;
+      config.repoAllowlist = [home];
       Object.assign(config.composer.policy, policy);
       config.policy.approvalMode = approvalMode;
       config.assistants = {
@@ -204,7 +208,7 @@ describe("composer routing policy", () => {
         update.run(JSON.stringify({ ...observed, assistantId, provider, harness: profiled && provider === "openai" ? { provisioning:"full", usageAccounting:"cumulative", approvalRelay:true, provisioningContractVersion:"codex-profile-v1" } : { provisioning } }), assistantId);
       }
       const tasks = new TaskStore(db);
-      const task = tasks.create({ goal: "What is 1+1?" });
+      const task = tasks.create({ goal: "What is 1+1?", ...(withRepo ? { repoPath: home } : {}) });
       const cooldowns = new CooldownStore(db);
       return routeTask({ db, config, registry, tasks, cooldowns }, task.taskId, "intake").explanation;
     } finally {
@@ -214,8 +218,17 @@ describe("composer routing policy", () => {
   }
 
   it("admits the profiled approval relay under strict composer policy", () => {
-    expect(routeWithComposer("prompt-on-escalation", {}, true).candidates.find(c => c.assistantId === "personal-codex"))
+    expect(routeWithComposer("prompt-on-escalation", {}, true, true).candidates.find(c => c.assistantId === "personal-codex"))
       .toMatchObject({passedFilters:true,filterFailures:[]});
+  });
+
+  it.each([[false, true], [true, false]])("requires a bindable profile even with a relay (repo %s, single %s)", (repo, single) => {
+    const result = routeWithComposer("prompt-on-escalation", {}, true, repo, single);
+    expect(result.candidates.find(c => c.assistantId === "personal-codex")).toMatchObject({
+      passedFilters: false,
+      filterFailures: ["this assistant or app requires a bindable Harness composition with a repository"],
+    });
+    expect(result.chosen).toBe("personal-claude");
   });
 
   it("filters unsupported approval modes without cost routing", () => {

@@ -8,7 +8,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AgentAdapter,
   AssistantId,
@@ -653,6 +653,115 @@ describe("checks that outlast the session's lease (box, 2026-12-25: a 24 minute 
   });
 });
 
+describe("one project verification suite at a time", () => {
+  function fixture() {
+    let finish!: () => void;
+    const held = new Promise<void>(resolve => { finish = resolve; });
+    const calls: string[] = [];
+    let elapsed = 0;
+    const verificationProviders = new VerificationProviderRegistry([{
+      id: "project",
+      supports: () => true,
+      async run(spec, ctx) {
+        calls.push(spec.name);
+        if (spec.name === "one") await Promise.race([held, new Promise(resolve => ctx.signal!.addEventListener("abort", resolve))]);
+        return { status: "passed", summary: String(ctx.remainingMs()) };
+      },
+    }]);
+    const runner = new SessionRunner(deps(countingFake(), { verificationProviders, now: () => new Date(1000 + elapsed) }));
+    const start = (name: string, project = true) => {
+      const taskId = ("AG-" + name) as TaskId;
+      db.prepare("INSERT INTO tasks (id, goal, envelope, created_at, updated_at) VALUES (?, 'g','{}','t','t')").run(taskId);
+      const active = runner.start(request({
+        executionRequestId: "erq_" + name, taskId, runSpec: { ...request().runSpec, taskId },
+        policy: { ...request().policy, timeout: { hardMs: 60_000, verificationMs: 3_600_000 } },
+        verification: [{ checkId: project ? "project:test" : "other", name, kind: "tests", required: true }],
+      }));
+      void active.done.catch(() => {});
+      return active;
+    };
+    const queued = async (name: string) => {
+      const active = start(name);
+      await waitFor(() => store.get(active.sessionId)?.state === "VERIFYING");
+      return active;
+    };
+    return { start, queued, calls, finish, verificationProviders, advance: (ms: number) => { elapsed += ms; } };
+  }
+
+  it("runs in order, lets other checks through, and gives the next suite its full hour", async () => {
+    const q = fixture();
+    const first = q.start("one");
+    await waitFor(() => q.calls.length === 1);
+    const second = await q.queued("two");
+    const third = await q.queued("three");
+    await q.start("independent", false).done;
+    q.advance(2_000_000);
+    q.finish();
+    const results = await Promise.all([first.done, second.done, third.done]);
+    expect(q.calls).toEqual(["one", "independent", "two", "three"]);
+    expect(results[1]!.verification?.checks[0]?.summary).toBe("3600000");
+    expect(results.every(r => r.verification?.passed)).toBe(true);
+  });
+
+  it("removes a stopped waiter and frees a stopped holder", async () => {
+    const q = fixture();
+    const first = q.start("one");
+    await waitFor(() => q.calls.length === 1);
+    const second = await q.queued("two");
+    const third = await q.queued("three");
+    store.requestCancel(second.sessionId);
+    expect((await second.done).terminalState).toBe("CANCELLED");
+    store.requestCancel(first.sessionId);
+    expect((await first.done).terminalState).toBe("CANCELLED");
+    expect((await third.done).verification?.passed).toBe(true);
+    expect(q.calls).toEqual(["one", "three"]);
+  });
+
+  it("passes the turn on if the suite runner crashes", async () => {
+    const q = fixture();
+    let crash!: (error: Error) => void;
+    const suite = vi.spyOn(q.verificationProviders, "run").mockImplementationOnce(() => new Promise((_, reject) => { crash = reject; }));
+    const first = q.start("one");
+    await waitFor(() => suite.mock.calls.length === 1);
+    const second = await q.queued("two");
+    crash(new Error("suite crashed"));
+    await expect(first.done).rejects.toThrow("suite crashed");
+    expect((await second.done).verification?.passed).toBe(true);
+  });
+
+  it("releases the turn after losing the lease without writing the old owner's result", async () => {
+    const q = fixture();
+    const first = q.start("one");
+    await waitFor(() => q.calls.length === 1);
+    const second = await q.queued("two");
+    const during = q.calls.slice();
+    db.prepare("UPDATE runs SET lease_token = 'recovery' WHERE id = ?").run(first.sessionId);
+    await expect(first.done).rejects.toThrow(/lease lost/);
+    expect((await second.done).verification?.passed).toBe(true);
+    expect(during).toEqual(["one"]);
+    expect(store.result(first.sessionId)).toBeFalsy();
+  });
+
+  it("blocks a two-hour waiter and removes it from the queue", async () => {
+    const q = fixture();
+    const first = q.start("one");
+    await waitFor(() => q.calls.length === 1);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const second = q.start("two");
+      await vi.advanceTimersByTimeAsync(7_200_000 + 1_000);
+      expect(await second.done).toMatchObject({ terminalState: "COMPLETED", verification: { passed: false,
+        checks: [{ checkId: "project:test", status: "blocked", summary: expect.stringContaining("other checks were still running") }] } });
+    } finally {
+      vi.useRealTimers();
+      q.finish();
+      await first.done;
+    }
+    expect((await q.start("three").done).verification?.passed).toBe(true);
+    expect(q.calls).toEqual(["one", "three"]);
+  });
+});
+
 describe("the checks' own time (box, 2026-12-26: a suite of about half an hour used up a run's 30 minutes, and no check had a result)", () => {
   const checking = (timeout: ExecutionRequest["policy"]["timeout"], ...commands: string[]) => {
     const authority = new WorkspaceAuthority({ repoAllowlist: [dir], worktreeRoot: dir });
@@ -674,10 +783,10 @@ describe("the checks' own time (box, 2026-12-26: a suite of about half an hour u
 
   it("ends them at their own limit and keeps the results that were in", async () => {
     const result = await checking({ hardMs: 60_000, verificationMs: 1_500 }, "true", "exit 3", "sleep 20", "true");
-    expect(result.terminalState).toBe("TIMED_OUT");
+    expect(result.terminalState).toBe("COMPLETED");
     expect(result.verification?.passed).toBe(false);
     expect(result.verification?.checks.map((c) => [c.checkId, c.status])).toEqual([
-      ["verification:deadline", "blocked"], ["c0", "passed"], ["c1", "failed"],
+      ["c0", "passed"], ["c1", "failed"], ["c2", "blocked"], ["c3", "blocked"],
     ]);
   });
 });

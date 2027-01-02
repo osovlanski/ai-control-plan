@@ -503,7 +503,7 @@ it("previews routing through the plane, records the decision, and leaves the tas
   expect(JSON.parse(preview.out)).toEqual(served);
   expect(served).toMatchObject({ chosen: "fake-b", origin: "intake", ruleFired: "user-override" });
   const history = await task(["routing", id, "--json"]);
-  expect(JSON.parse(history.out)).toEqual([{ chosen: "fake-b", at: expect.any(String), explanation: served }]);
+  expect(JSON.parse(history.out)).toEqual([{ id: expect.any(Number), chosen: "fake-b", at: expect.any(String), explanation: served }]);
 
   const text = await task(["route", id, "--assistant", "unknown"]);
   expect(text.code, text.err).toBe(0);

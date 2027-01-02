@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RoutingExplanation } from "./api.js";
-import { launchChoice } from "./launch-choice.js";
+import { launchChoice, routeSelector } from "./launch-choice.js";
 
 const explain = (choice: object, observed?: string) => ({
   candidates: [], ruleFired: "auto", chosen: "personal-claude",
@@ -27,6 +27,11 @@ describe("who would run it, before it starts", () => {
     const clear = (choice: object) => ({ ...explain(planned), taskSize: { small: false, size: "hard" as const, rule: "checks-failed" }, taskClear: { clear: true, choice } }) as unknown as RoutingExplanation;
     const first = clear({ step: "first", selector: "sonnet", effort: "medium", next: { selector: "opus", effort: "medium" } });
     expect(launchChoice(first, "personal-claude", "sonnet", true)).toMatchObject({ headline: "Claude · Sonnet · medium effort", note: "Clear task, so Sonnet tries first. If the checks fail, Opus takes over." });
+    const k13 = { ...first, modelSelection: { selector: "opus", source: "k13-applied" as const } };
+    expect(routeSelector(k13, "personal-claude")).toBe("opus");
+    expect(routeSelector(k13, "personal-codex")).toBeNull();
+    expect(routeSelector({ ...first, modelSelection: { selector: "opus", source: "default" } }, "personal-claude")).toBeNull();
+    expect(routeSelector({ ...first, modelSelection: { selector: "sonnet", source: "task-size" } }, "personal-claude")).toBe("sonnet");
     const checked = clear({ basis: "project-checks", step: "first", selector: "sonnet", effort: "medium", next: { selector: "opus", effort: "medium" } });
     expect(launchChoice(checked, "personal-claude", "sonnet", true).note).toBe("This project has checks, so Sonnet tries first. If the checks fail, Opus takes over.");
     expect(launchChoice(first, "personal-claude", "opus", true).note).toBeNull(); // another rule outranked it

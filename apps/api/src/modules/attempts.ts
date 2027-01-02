@@ -1394,6 +1394,8 @@ export class AttemptStore {
         if (why) return refuse(why.reason);
       }
     }
+    // Quota can change after a grant, including on unbounded and direct starts.
+    if (a.assistant_id && windowRecheckDepsOf(this.db)?.quota(a.assistant_id)) return refuse("quota_exhausted");
     // Step 3: the autopilot's final launch check, read-only here. Its refusal is typed (`autopilot:<reason>`);
     // its remaining runtime (window grace, attempt budget) is a source of the deadline D.
     const nowMs = this.now().getTime();

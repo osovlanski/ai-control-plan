@@ -119,10 +119,11 @@ const refs = (intent: ComposedIntent) => [
 
 export function intentStage(inputs: ComposerInputs): IntentStageResult {
   const { task, repoSignals } = inputs;
-  const kind: IntentKind = task.storedKind ?? classifyTaskV1(task.goal);
+  const goal = task.assetGoal ?? task.goal;
+  const kind: IntentKind = task.storedKind ?? classifyTaskV1(goal);
   const kindEvidence = task.storedKind ? "stored classifier v1 label" : "classifier v1 at read time (task predates stored labels)";
   const { domains, notes } = readDomains(repoSignals);
-  const risk = classifyIntentRisk(task.goal, task.constraints, kind);
+  const risk = classifyIntentRisk(goal, task.constraints, kind);
   const computed: ComposedIntent = { kind, domains: sortedUnique(domains.keys()), complexity: "M", risk: risk.risk };
 
   const candidates: RawCandidate[] = [

@@ -354,7 +354,10 @@
 // 2.88 (additive, no migration): when two agents did the same mission, `runs[].outcome` in `GET /api/tasks/:id` says which result was
 // kept (`winner`) and which was not (`rejected`); it is null for every other run. `verification` and the digest a follow-up carries
 // are then of the kept run, not of the one that started last.
-export const CONTROL_PLANE_API_VERSION = "2.88";
+// 2.89 (no migration): preview and create accept requiredAppId. Routing history includes id and
+// run details expose routingDecisionId. Optional composition cannot downgrade an approval or a required profile.
+// Task detail flags a held start with retryStart. An empty full-access /start retries its saved choices.
+export const CONTROL_PLANE_API_VERSION = "2.89";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [

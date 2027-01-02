@@ -12,7 +12,7 @@ import { isMissionIdeaSource } from "./mission-ideas.js";
 export interface CreateBody {
   goal?: string; constraints?: string[]; repoPath?: string; repo?: string; profile?: RoutingProfile; wait?: WaitInput;
   overrides?: TaskIntent["overrides"]; mode?: string; runAs?: string; idempotencyKey?: string; propose?: boolean;
-  sourceIdea?: unknown; conversationId?: unknown; draftId?: unknown;
+  requiredAppId?: string; sourceIdea?: unknown; conversationId?: unknown; draftId?: unknown;
 }
 
 export class IntakeError extends Error {
@@ -100,6 +100,9 @@ export function readIntake(body: CreateBody, ctx: IntakeContext): { goal: string
 /** The checks on what the mission itself carries. Throws a plain `Error`, which both routes answer with 400. */
 export function assertMissionFields(body: CreateBody, resolved: { repoPath?: string; runAs?: string }, config: ResolvedConfig): void {
   const { constraints, profile, wait, overrides, mode } = body;
+  if (body.requiredAppId !== undefined && (typeof body.requiredAppId !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(body.requiredAppId))) {
+    throw new Error("Invalid required app ID");
+  }
   if (wait && mode && mode !== "single") throw new Error("K1 waits require single mode");
   // K7 widens overrides by exactly one field: `model`, the requested
   // SELECTOR. It is recorded as intent and never resolved here.

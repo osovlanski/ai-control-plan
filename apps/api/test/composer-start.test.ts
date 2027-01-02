@@ -20,6 +20,7 @@ import { assembleBundle, fileDigest, type BundleRequest } from "../src/bundle-co
 import { validateAgentSpec, validateCompositionDecision } from "../src/composition-contract.js";
 import { loadConfig, type ResolvedConfig } from "../src/config.js";
 import { openDb, type Db } from "../src/db/index.js";
+import { BundledComposition } from "../src/modules/bundle-request.js";
 import { composedExecutionPolicy } from "../src/modules/harness/control-plane-bridge.js";
 import type { PreviewResponse } from "../src/modules/composer/service.js";
 import { computeSnapshotDigest, REGISTRY_VERSION_HEADER, type RegistryAsset } from "../src/registry-contract.js";
@@ -191,6 +192,7 @@ afterEach(async () => {
 
 interface Setup {
   enabled?: boolean;
+  enforce?: boolean;
   harness?: boolean;
   requireRevision?: boolean;
   assistants?: ResolvedConfig["assistants"];
@@ -203,6 +205,8 @@ async function boot(setup: Setup = {}): Promise<BuiltServer> {
   config.assistants = setup.assistants ?? { "fake-claude": { provider: "fake" } };
   config.repoAllowlist = [repo];
   config.policy.approvalMode = setup.approvalMode ?? "auto-approve";
+  if (setup.enforce) config.accounts = { enforce: true, defaultLimit: null, maxInheritedKeys: 3,
+    groups: { acct: { provider: "fake", limit: 1, members: [{ assistant: "fake-claude" as never, runAs: "plane" }] } } };
   config.execution.harnessModes.single = setup.harness ?? true;
   config.registry.cockpit = { enabled: true, baseUrl: cockpit.url, tokenPath: join(home, ".cockpit", "registry-token"), maxCacheAgeHours: 48 };
   config.composer.enabled = setup.enabled ?? true;
@@ -247,6 +251,230 @@ async function start(taskId: string, body: unknown = {}) {
   const res = await built!.app.inject({ method: "POST", url: `/api/tasks/${taskId}/start`, headers: auth(), payload: body as object });
   return { status: res.statusCode, body: res.json() as StartBody, raw: res.body };
 }
+
+describe("direct cooldown after routing", () => {
+  const assistantId = "fake-claude" as const;
+  const pair = { "fake-claude": { provider: "fake" }, "fake-other": { provider: "fake" } } as ResolvedConfig["assistants"];
+  function coolBeforeEntry(server: BuiltServer) {
+    const launch = server.orchestrator.startTask.bind(server.orchestrator);
+    vi.spyOn(server.orchestrator, "startTask").mockImplementationOnce((...args) => {
+      server.cooldowns.penalize(args[1], "failure", "another task failed");
+      return launch(...args);
+    });
+  }
+  const dropped = () => db.prepare("SELECT state, exit_proof, reason FROM execution_attempts").all();
+  it.each([false, true])("holds a named, read-only start after a wake (enforce=%s)", async (enforce) => {
+    const server = await boot({ enforce, assistants: { "fake-claude": { provider: "fake", options: { models: [{ id: "fake-big" }, { id: "fake-small" }] } }, "fake-other": { provider: "fake" } } });
+    const id = task("Explain the code");
+    const launches = server.registry.list().map(a => vi.spyOn(server.registry.adapter(a.id as never), "start"));
+    coolBeforeEntry(server);
+    const response = await start(id, { assistantId, overrides: { harness_model: { model: "fake-big" }, policy: { permission: "read-only" } } });
+    expect(response.status, response.raw).toBeLessThan(300);
+    await expect.poll(() => server.tasks.get(id)?.state).toMatch(/^WAITING_(INPUT|RESOURCE)$/);
+    await server.scheduler.tick();
+    await server.orchestrator.waitForSettled(id);
+    expect(server.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    expect(db.prepare("SELECT pause_kind FROM tasks WHERE id=?").get(id)).toEqual({ pause_kind: "intervention_required" });
+    expect(executionRequest(id).policy.approval.mode).toBe("read-only");
+    expect(dropped()).toEqual([{ state: "dropped", exit_proof: "never_entered", reason: "provider entry refused: quota_exhausted" }]);
+    // The Harness records a session before entry. Only the original, read-only session may exist.
+    expect(db.prepare("SELECT assistant_id FROM runs").all()).toEqual([{ assistant_id: assistantId }]);
+    for (const launch of launches) expect(launch).not.toHaveBeenCalled();
+    const detail = await server.app.inject({ method: "GET", url: `/api/tasks/${id}`, headers: auth() });
+    expect(detail.json().retryStart).toBe(true);
+    await expect(server.orchestrator.handoff(id)).rejects.toThrow("saved choices");
+    server.cooldowns.clear(assistantId as never);
+    const retry = await start(id);
+    expect(retry.status, retry.raw).toBe(200);
+    expect(await server.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    const calls = launches.flatMap(launch => launch.mock.calls);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![0].permissionPolicy.mode).toBe("read-only");
+    expect(calls[0]![0].model?.id).toBe("fake-big");
+    expect(db.prepare("SELECT DISTINCT assistant_id FROM runs").pluck().all()).toEqual([assistantId]);
+  });
+
+  it("retries a confirmed digest after another run and a quota reading change", async () => {
+    const s = await boot({ assistants: pair });
+    const id = task("Explain the code");
+    const overrides = { policy: { permission: "read-only" } };
+    const preview = await compose(id, { overrides });
+    const confirm = { assistantId, compositionDigest: preview.body.compositionDigest };
+    expect(confirm.compositionDigest).toBeTruthy();
+    coolBeforeEntry(s);
+    const first = await start(id, { confirm, overrides });
+    expect(first.status, first.raw).toBe(200);
+    await expect.poll(() => s.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    s.cooldowns.clear(assistantId);
+    const another = task("Explain the parser");
+    expect((await start(another, { assistantId })).status).toBe(200);
+    expect(await s.orchestrator.waitForSettled(another)).toBe("COMPLETED");
+    db.prepare("INSERT INTO quota_snapshots(assistant_id,window,used_percent,source,observed_at) VALUES (?, '5h', 41, 'runtime-probe', ?)").run(assistantId, new Date().toISOString());
+    expect((await compose(id, { overrides })).body.compositionDigest).not.toBe(confirm.compositionDigest);
+    const retry = await start(id);
+    expect(retry.status, retry.body.error).toBe(200);
+    expect(await s.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    expect(db.prepare("SELECT assistant_id FROM execution_attempts WHERE task_id=? AND entered_at IS NOT NULL").pluck().all(id)).toEqual([assistantId]);
+    expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id=?").pluck().all(id)).toEqual(["read-only"]);
+  });
+
+  it("names the saved model if it disappears before Try again and starts nothing", async () => {
+    const s = await boot({ assistants: { "fake-claude": { provider: "fake", options: { models: [{ id: "fake-big" }, { id: "fake-small" }] } } } });
+    const id = task("Explain the code");
+    const preview = await compose(id);
+    expect(preview.body.specDraft!.model.primary.id).toBe("fake-big");
+    coolBeforeEntry(s);
+    await start(id, { confirm: { assistantId, compositionDigest: preview.body.compositionDigest } });
+    await expect.poll(() => s.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    s.cooldowns.clear(assistantId);
+    const manifest = s.registry.manifest(assistantId)!;
+    manifest.core.models = manifest.core.models.filter(m => m.id !== "fake-big");
+    db.prepare("UPDATE assistants SET manifest = ? WHERE id = ?").run(JSON.stringify(manifest), assistantId);
+    const retry = await start(id);
+    expect(retry.status, retry.raw).toBe(409);
+    expect(retry.body.error).toContain("fake-big");
+    expect(s.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    expect(db.prepare("SELECT 1 FROM execution_attempts WHERE entered_at IS NOT NULL").get()).toBeUndefined();
+  });
+
+  it("hands a held start only to a named assistant with the saved permission and budget", async () => {
+    const budget = { maxTokens: 5000 };
+    const s = await boot({ assistants: pair, budget });
+    const id = task("Explain the code");
+    coolBeforeEntry(s);
+    expect((await start(id, { assistantId, overrides: { policy: { permission: "read-only" } } })).status).toBe(200);
+    await expect.poll(() => s.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    budget.maxTokens = 9000;
+    const move = (to?: string) => s.app.inject({ method: "POST", url: `/api/tasks/${id}/handoff`, headers: auth(), payload: { to } });
+    expect((await move()).statusCode).toBe(409);
+    const response = await move("fake-other");
+    expect(response.statusCode, response.body).toBe(200);
+    expect(await s.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    expect(db.prepare("SELECT assistant_id FROM execution_attempts WHERE entered_at IS NOT NULL").pluck().all()).toEqual(["fake-other"]);
+    expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.approval.mode') FROM execution_requests").pluck().all()).toEqual(["read-only"]);
+    expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.budget.maxTokens') FROM execution_requests").pluck().all()).toEqual([5000]);
+  });
+
+  it("retries a held legacy start on the named assistant even when another ranks first", async () => {
+    const s = await boot({ harness: false, enabled: false, assistants: pair });
+    const id = task("Explain the code");
+    coolBeforeEntry(s);
+    const chosen = "fake-other";
+    expect((await start(id, { assistantId: chosen })).status).toBe(202);
+    expect(s.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    s.cooldowns.clear(chosen as never);
+    expect((await start(id)).status).toBe(200);
+    expect(await s.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    expect(db.prepare("SELECT assistant_id FROM runs").pluck().all()).toEqual([chosen]);
+  });
+
+  it.each(["assistant", "model"])("reparks a stored %s pin and wakes it on its owner", async pin => {
+    const s = await boot({ assistants: pair });
+    const overrides = pin === "assistant" ? { assistantId: assistantId as never } : { model: "fake-1" };
+    const id = s.tasks.create({ goal: "Explain the code", repoPath: repo, overrides }).taskId;
+    const other = vi.spyOn(s.registry.adapter("fake-other" as never), "start");
+    const owner = vi.spyOn(s.registry.adapter(assistantId as never), "start");
+    coolBeforeEntry(s);
+    const res = await start(id);
+    expect(res.body.assistantId, res.raw).toBe(assistantId);
+    await expect.poll(() => s.tasks.get(id)?.state).toMatch(/^WAITING_/);
+    expect(s.tasks.get(id)?.state).toBe("WAITING_RESOURCE");
+    await s.scheduler.tick();
+    expect(other).not.toHaveBeenCalled();
+    s.cooldowns.clear(assistantId as never);
+    await s.scheduler.runNow(id);
+    expect(await s.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    expect(owner).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it.each(["automatic", "named", "alone"])("web digest at entry keeps %s routing", async choice => {
+    const budget = { maxTokens: 5000 };
+    const s = await boot({ approvalMode: "read-only", budget, ...(choice === "alone" ? {} : { assistants: pair }) });
+    const id = task("Explain the code");
+    const named = choice === "named" ? { assistantId } : {};
+    const preview = await compose(id, choice === "named" ? { overrides: { harness_model: named } } : {});
+    expect(preview.body.compositionDigest).toBeTruthy();
+    coolBeforeEntry(s);
+    const res = await start(id, { ...named, compositionDigest: preview.body.compositionDigest });
+    expect(res.status, res.raw).toBe(200);
+    await expect.poll(() => s.tasks.get(id)?.state).toMatch(/^WAITING_/);
+    budget.maxTokens = 9000; // A new composition may not spend more than the preview allowed.
+    await s.scheduler.tick();
+    if (choice === "automatic") {
+      expect(await s.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+      expect(db.prepare("SELECT assistant_id FROM execution_attempts WHERE entered_at IS NOT NULL").pluck().all()).toEqual(["fake-other"]);
+      expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.approval.mode') FROM execution_requests").pluck().all()).toEqual(["read-only"]);
+      expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.budget.maxTokens') FROM execution_requests").pluck().all()).toEqual([5000]);
+    } else {
+      expect(s.tasks.get(id)?.state).toBe(choice === "named" ? "WAITING_INPUT" : "WAITING_RESOURCE");
+      expect(db.prepare("SELECT 1 FROM execution_attempts WHERE entered_at IS NOT NULL").get()).toBeUndefined();
+    }
+  });
+
+  describe.each(["compare", "race"])("legacy %s", mode => {
+    it("settles when the account rejects one candidate and cooldown rejects the other", async () => {
+      const s = await boot({ harness: false, enabled: false, assistants: pair, enforce: true });
+      const id = task("Explain the code");
+      s.cooldowns.penalize("fake-other" as never, "failure", "cooldown");
+      const res = await s.app.inject({ method: "POST", url: `/api/tasks/${id}/parallel`, headers: auth(), payload: { mode, assistants: Object.keys(pair) } });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().runs).toEqual([]);
+      expect(s.tasks.get(id)?.state).not.toBe("RUNNING");
+      expect(db.prepare("SELECT 1 FROM runs").get()).toBeUndefined();
+    });
+
+    it.each(["first", "second", "both"])("refuses only the %s cooled candidate(s)", async cooled => {
+      const s = await boot({ harness: false, enabled: false, assistants: pair });
+      const id = task("Explain the code");
+      const assistants = Object.keys(pair);
+      const keep = assistants.filter((a, i) => {
+        if (cooled !== "both" && i !== (cooled === "first" ? 0 : 1)) return true;
+        s.cooldowns.penalize(a as never, "failure", "cooldown");
+        return false;
+      });
+      const result = await s.app.inject({ method: "POST", url: `/api/tasks/${id}/parallel`, headers: auth(), payload: { mode, assistants } });
+      if (keep.length) {
+        expect(result.statusCode, result.body).toBe(200);
+        expect(result.json<{ runs: { assistantId: string }[] }>().runs.map(r => r.assistantId)).toEqual(keep);
+      } else {
+        expect(result.statusCode).toBe(409);
+        expect(s.tasks.get(id)?.state).not.toBe("RUNNING");
+      }
+      await s.orchestrator.waitForSettled(id);
+      expect(db.prepare("SELECT assistant_id FROM runs").pluck().all()).toEqual(keep);
+    });
+  });
+
+  it("waits when a legacy failover destination loses quota at entry", async () => {
+    const s = await boot({ harness: false, enabled: false, assistants: pair });
+    const id = task("Explain the code [FAKE:LIMIT]");
+    const launch = s.orchestrator.startTask.bind(s.orchestrator);
+    vi.spyOn(s.orchestrator, "startTask").mockImplementation((...args) => {
+      if (args[1] !== assistantId) s.cooldowns.penalize(args[1], "failure", "cooldown");
+      return launch(...args);
+    });
+    expect((await start(id, { assistantId })).status).toBe(200);
+    await expect.poll(() => s.tasks.get(id)?.state).toMatch(/^WAITING_/);
+    expect(s.tasks.get(id)?.state).toBe("WAITING_RESOURCE");
+    expect(db.prepare("SELECT assistant_id FROM runs").pluck().all()).toEqual([assistantId]);
+  });
+
+  it("waits on a legacy start and continues once after cooldown", async () => {
+    const server = await boot({ harness: false, enabled: false });
+    const id = task("Explain the code");
+    coolBeforeEntry(server);
+    const response = await start(id);
+    expect([response.status, server.tasks.get(id)?.state]).toEqual([202, "WAITING_RESOURCE"]);
+    expect(count("runs")).toBe(0);
+    expect(dropped()).toEqual([{ state: "dropped", exit_proof: "never_entered", reason: "provider entry refused: quota_exhausted" }]);
+    server.cooldowns.clear(assistantId as never);
+    await server.scheduler.runNow(id);
+    await server.orchestrator.waitForSettled(id);
+    expect(server.tasks.get(id)?.state).toBe("COMPLETED");
+    expect(count("runs")).toBe(1);
+  });
+});
 
 function attempts(taskId: string) {
   return db.prepare("SELECT id, origin, routing_decision_id, composition_digest, inputs_digest, outcome, reason, composition_revision_id FROM composition_attempts WHERE task_id = ? ORDER BY rowid").all(taskId) as Array<{
@@ -546,17 +774,23 @@ describe("POST /api/tasks/:id/start with the composer on", () => {
     expect(composedExecutionPolicy(policy("auto"), ws("auto-approve"), reporting).budget).toEqual({ enforcement: "advisory" });
   });
 
-  it("gives Codex + a high-risk goal policy_unenforceable and starts route-only (the Composer never loosens)", async () => {
+  it("refuses a high-risk start when even the optional revision cannot enforce the permission", async () => {
     await boot({ assistants: { "fake-codex": { provider: "fake", options: { harness: "codex" } } } });
     const id = task("Deploy the parser module to production");
     const res = await start(id);
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ assistantId: "fake-codex", composition: { outcome: "failed", reason: "policy_unenforceable", compositionRevisionId: null } });
+    expect(res.status).toBe(422);
+    expect(res.body).toMatchObject({ reason: "policy_unenforceable" });
     expect(count("agent_specs")).toBe(0);
-    // Route-only means today's request: the workspace mode, no revision.
-    const request = executionRequest(id);
-    expect(request.composition_revision_id).toBeNull();
-    expect(request.policy.approval).toEqual({ mode: "auto-approve" });
+    expect(count("execution_requests")).toBe(0);
+    expect(count("runs")).toBe(0);
+  });
+
+  it("retains the risk floor if the renderer is unavailable", async () => {
+    await boot();
+    await cockpit.close();
+    const id = task("Deploy the parser module to production");
+    expect((await start(id)).status).toBe(200);
+    expect(executionRequest(id).policy.approval.mode).toBe("prompt-on-escalation");
     await built!.orchestrator.waitForSettled(id);
   });
 
@@ -572,6 +806,20 @@ describe("POST /api/tasks/:id/start with the composer on", () => {
     expect({ routing: count("routing_decisions"), attempts: count("composition_attempts"), runs: count("runs"), specs: count("agent_specs") })
       .toEqual({ routing: 0, attempts: 0, runs: 0, specs: 0 });
     expect(built!.tasks.get(id)!.state).toBe("CREATED");
+  });
+
+  it("does not discard a read-only override when the rendered bundle cannot bind", async () => {
+    await boot({ approvalMode: "auto-approve" });
+    const id = task("Add a typed helper to the parser module");
+    const persist = vi.spyOn(BundledComposition.prototype, "persistRendered").mockReturnValueOnce({
+      ok: false, reason: "composition_rejected", detail: "test rejection",
+    });
+    try {
+      const res = await start(id, { overrides: { policy: { permission: "read-only" } } });
+      expect(res.body.error).toContain("composition_rejected");
+      expect(count("execution_requests")).toBe(0);
+      expect(count("runs")).toBe(0);
+    } finally { persist.mockRestore(); }
   });
 
   it("starts with the same override the preview carried, and the override is in the persisted decision", async () => {
