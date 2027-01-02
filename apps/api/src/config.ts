@@ -42,6 +42,14 @@ export interface AssistantConfig {
 /** How far an assistant may act before it must ask (arch §12.7). */
 export type ApprovalMode = "auto-approve" | "prompt-on-escalation" | "read-only";
 
+/** Operator attestation that the pinned root test script requires this installed native addon. */
+export interface NativeTestDependency {
+  repoPath: string;
+  binary: string;
+  packageJsonSha256: string;
+  lockfileSha256: string;
+}
+
 export interface WorkspaceConfig {
   workspace: string;
   api: {
@@ -75,6 +83,8 @@ export interface WorkspaceConfig {
      * files are the same as on main (`install-rule.ts`). On by default; `false` asks every time.
      */
     approveMainInstall?: boolean;
+    /** Optional, one exact allowlisted repository per entry. Grants no command execution. */
+    nativeTestDependencies?: NativeTestDependency[];
   };
   failover: {
     auto: boolean;
@@ -1604,6 +1614,21 @@ function validate(config: WorkspaceConfig, path: string): void {
   }
   if (config.policy.approveMainInstall !== undefined && typeof config.policy.approveMainInstall !== "boolean") {
     problems.push("policy.approveMainInstall must be true or false");
+  }
+  const native = config.policy.nativeTestDependencies;
+  if (native !== undefined) {
+    const seen = new Set<string>();
+    const digest = (value: unknown) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+    if (!Array.isArray(native) || !native.every((entry) => {
+      if (!entry || typeof entry !== "object" || Object.keys(entry).length !== 4 ||
+          typeof entry.repoPath !== "string" || !isAbsolute(entry.repoPath) || !config.repoAllowlist.includes(entry.repoPath) ||
+          seen.has(entry.repoPath) || !digest(entry.packageJsonSha256) || !digest(entry.lockfileSha256) ||
+          typeof entry.binary !== "string" || entry.binary.length > 1024 ||
+          !/^node_modules\/(?:[a-zA-Z0-9@_.+-]+\/)+[a-zA-Z0-9_.+-]+\.node$/.test(entry.binary) ||
+          entry.binary.split("/").some((part) => part === "." || part === "..")) return false;
+      seen.add(entry.repoPath);
+      return true;
+    })) problems.push("policy.nativeTestDependencies requires unique exact allowlisted repoPath, binary under node_modules ending in .node, packageJsonSha256 and lockfileSha256");
   }
   const wait = config.policy.approvalWaitMs;
   if (wait !== undefined && (!Number.isInteger(wait) || wait < APPROVAL_WAIT_MIN_MS || wait > APPROVAL_WAIT_MAX_MS)) {

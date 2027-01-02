@@ -371,7 +371,7 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
     checkpoints,
     registry,
     authority,
-    verificationCoordinator: new VerificationCoordinator(verificationStore, checkpoints, authority),
+    verificationCoordinator: new VerificationCoordinator(verificationStore, checkpoints, authority, undefined, config.policy.nativeTestDependencies),
     softThresholdPct: config.failover.softThresholdPct,
     ...(config.execution.maxConcurrentProviderStarts ? { maxConcurrentProviderStarts: config.execution.maxConcurrentProviderStarts } : {}),
     handoff: new HandoffService(db),

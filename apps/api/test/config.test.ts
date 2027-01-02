@@ -42,6 +42,23 @@ describe("workspace config", () => {
     expect(config.api.auth).toEqual({ bootstrapTtlSeconds: 10, sessionTtlSeconds: 43200, rotationGraceSeconds: 300 });
   });
 
+  it("accepts only a workspace pin for one exact allowlisted repository and a plain addon path", () => {
+    const dir = loadConfig(env()).dir;
+    const pin = { repoPath: home, binary: "node_modules/.pnpm/pkg@1/node_modules/pkg/addon.node",
+      packageJsonSha256: "a".repeat(64), lockfileSha256: "b".repeat(64) };
+    const load = (entries: unknown[]) => {
+      writeFileSync(join(dir, "config.yaml"), JSON.stringify({ repoAllowlist: [home], policy: { nativeTestDependencies: entries } }));
+      return loadConfig(env()).policy.nativeTestDependencies;
+    };
+    expect(load([pin])).toEqual([pin]);
+    for (const change of [{ repoPath: join(home, "child") }, { binary: "/outside.node" },
+      { binary: "node_modules/pkg/../../escape.node" }, { binary: "node_modules/pkg/run.js" },
+      { command: "npm run probe" }, { lockfileSha256: "" }]) {
+      expect(() => load([{ ...pin, ...change }])).toThrow(/nativeTestDependencies/);
+    }
+    expect(() => load([pin, pin])).toThrow(/nativeTestDependencies/);
+  });
+
   it("A4: policy.approvalWaitMs is one minute to four hours", () => {
     const dir = join(home, "personal"); mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "config.yaml"), "policy:\n  approvalWaitMs: 600000\n");
