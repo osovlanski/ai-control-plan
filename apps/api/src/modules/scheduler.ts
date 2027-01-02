@@ -376,15 +376,26 @@ export class Scheduler {
    * unclaimed fails before a provider is called rather than quietly running
    * outside the pool's capacity.
    */
-  assertLaunchClaim(taskId: string, dispatchId?: string): void {
+  assertLaunchClaim(taskId: string, dispatchId?: string, direct?: { assistantId: string; attemptId?: string }): void {
     // With enforcement off no start claims an account, so one that an earlier wait still names is history here. A
     // dispatch still answers for every requirement of its own attempt, and so does the entry commit.
-    const need = this.accounts.enforce || dispatchId ? this.requirement(taskId) : this.poolRequirement(taskId);
+    let need = this.accounts.enforce || dispatchId ? this.requirement(taskId) : this.poolRequirement(taskId);
+    // A held direct start may have a consumed account wait. Check the new reservation
+    // for this destination, never a claim from that wait. A pool still requires a dispatch.
+    if (direct && !dispatchId && need?.resource.startsWith('account:')) {
+      const key = accountKey(this.accounts, direct.assistantId, this.d.tasks.get(taskId)?.run_as === 'agent' ? 'agent' : 'plane').key;
+      if (!key) return;
+      need = { resource: key, units: 1 };
+    }
     if (!need) return;
     // qcq-04a (packet 2.3.2): per attempt. The start's attempt is the one bound to its dispatch; it
     // must be `held` and hold a live claim for the requirement with at least the required units.
     // An early check only: the provider-entry commit is authoritative.
-    const attempt = dispatchId ? this.attempts.forDispatch(dispatchId) : undefined;
+    const attempt = dispatchId ? this.attempts.forDispatch(dispatchId) : direct?.attemptId ? this.attempts.get(direct.attemptId) : undefined;
+    if (!dispatchId && attempt && (attempt.kind !== 'direct' || attempt.task_id !== taskId || attempt.dispatch_id ||
+      attempt.assistant_id !== direct?.assistantId || attempt.account_key !== need.resource)) {
+      throw new Error(`Task ${taskId} does not own this direct reservation`);
+    }
     const held = attempt ? this.attempts.claimsOf(attempt.attempt_id).find(c => c.resource === need.resource) : undefined;
     if (!held || held.units < need.units || attempt?.state !== 'held') {
       const owner = this.claim(taskId);
@@ -1469,11 +1480,14 @@ export class Scheduler {
     const bound = this.boundFor(dispatch);
     const early = bound ? windowRecheck(this.d.db, bound, { taskId, assistantId: routed.explanation.chosen ?? null }, this.now().getTime()) : undefined;
     if (early) { this.refuseBounded(dispatch, early.reason, early.detail, 'route'); return; }
-    if (disabledStored) {
-      // Re-park (the reason is recorded on dispatch.reparked): the successor dispatch routes afresh, and route() never picks a disabled assistant.
-      this.repark(dispatch, 'assistant_disabled'); return;
-    }
     const plan = directPlan(this.attempts.forDispatch(id)?.launch_plan_json);
+    // A fresh wait has no start-only overrides. Never silently discard them on re-route.
+    if (disabledStored || !routed.explanation.chosen) {
+      const reason = disabledStored ? 'assistant_disabled' : 'no_candidate';
+      if (plan?.confirm) this.block(dispatch, reason, 'intervention_required');
+      else this.repark(dispatch, reason);
+      return;
+    }
     // A crash can leave a held grant that never returns through the resource queue.
     // Do not prepare a provider session while that grant's destination is exhausted.
     if (!bound && routed.explanation.chosen && windowRecheckDepsOf(this.d.db)?.quota(routed.explanation.chosen)) {
@@ -1486,10 +1500,6 @@ export class Scheduler {
       if (plan?.confirm) this.block(dispatch, 'composition_changed', 'intervention_required');
       else this.repark(dispatch, 'clear_rule_changed');
       return;
-    }
-    if (!routed.explanation.chosen) {
-      // Retry from current quota evidence; time waits retain their bounded fallback.
-      this.repark(dispatch, 'no_candidate'); return;
     }
     // M2 S6 (I-S1): a dispatch composes a new revision over the route it just made; a K11
     // continuation on the same assistant reuses its revision. No composer: nothing changes.

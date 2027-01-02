@@ -294,6 +294,67 @@ describe("direct cooldown after routing", () => {
     expect(db.prepare("SELECT DISTINCT assistant_id FROM runs").pluck().all()).toEqual([assistantId]);
   });
 
+  it("retries a confirmed digest after another run and a quota reading change", async () => {
+    const s = await boot({ assistants: pair });
+    const id = task("Explain the code");
+    const overrides = { policy: { permission: "read-only" } };
+    const preview = await compose(id, { overrides });
+    const confirm = { assistantId, compositionDigest: preview.body.compositionDigest };
+    expect(confirm.compositionDigest).toBeTruthy();
+    coolBeforeEntry(s);
+    const first = await start(id, { confirm, overrides });
+    expect(first.status, first.raw).toBe(200);
+    await expect.poll(() => s.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    s.cooldowns.clear(assistantId);
+    const another = task("Explain the parser");
+    expect((await start(another, { assistantId })).status).toBe(200);
+    expect(await s.orchestrator.waitForSettled(another)).toBe("COMPLETED");
+    db.prepare("INSERT INTO quota_snapshots(assistant_id,window,used_percent,source,observed_at) VALUES (?, '5h', 41, 'runtime-probe', ?)").run(assistantId, new Date().toISOString());
+    expect((await compose(id, { overrides })).body.compositionDigest).not.toBe(confirm.compositionDigest);
+    const retry = await start(id);
+    expect(retry.status, retry.body.error).toBe(200);
+    expect(await s.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    expect(db.prepare("SELECT assistant_id FROM execution_attempts WHERE task_id=? AND entered_at IS NOT NULL").pluck().all(id)).toEqual([assistantId]);
+    expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id=?").pluck().all(id)).toEqual(["read-only"]);
+  });
+
+  it("names the saved model if it disappears before Try again and starts nothing", async () => {
+    const s = await boot({ assistants: { "fake-claude": { provider: "fake", options: { models: [{ id: "fake-big" }, { id: "fake-small" }] } } } });
+    const id = task("Explain the code");
+    const preview = await compose(id);
+    expect(preview.body.specDraft!.model.primary.id).toBe("fake-big");
+    coolBeforeEntry(s);
+    await start(id, { confirm: { assistantId, compositionDigest: preview.body.compositionDigest } });
+    await expect.poll(() => s.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    s.cooldowns.clear(assistantId);
+    const manifest = s.registry.manifest(assistantId)!;
+    manifest.core.models = manifest.core.models.filter(m => m.id !== "fake-big");
+    db.prepare("UPDATE assistants SET manifest = ? WHERE id = ?").run(JSON.stringify(manifest), assistantId);
+    const retry = await start(id);
+    expect(retry.status, retry.raw).toBe(409);
+    expect(retry.body.error).toContain("fake-big");
+    expect(s.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    expect(db.prepare("SELECT 1 FROM execution_attempts WHERE entered_at IS NOT NULL").get()).toBeUndefined();
+  });
+
+  it("hands a held start only to a named assistant with the saved permission and budget", async () => {
+    const budget = { maxTokens: 5000 };
+    const s = await boot({ assistants: pair, budget });
+    const id = task("Explain the code");
+    coolBeforeEntry(s);
+    expect((await start(id, { assistantId, overrides: { policy: { permission: "read-only" } } })).status).toBe(200);
+    await expect.poll(() => s.tasks.get(id)?.state).toBe("WAITING_INPUT");
+    budget.maxTokens = 9000;
+    const move = (to?: string) => s.app.inject({ method: "POST", url: `/api/tasks/${id}/handoff`, headers: auth(), payload: { to } });
+    expect((await move()).statusCode).toBe(409);
+    const response = await move("fake-other");
+    expect(response.statusCode, response.body).toBe(200);
+    expect(await s.orchestrator.waitForSettled(id)).toBe("COMPLETED");
+    expect(db.prepare("SELECT assistant_id FROM execution_attempts WHERE entered_at IS NOT NULL").pluck().all()).toEqual(["fake-other"]);
+    expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.approval.mode') FROM execution_requests").pluck().all()).toEqual(["read-only"]);
+    expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.budget.maxTokens') FROM execution_requests").pluck().all()).toEqual([5000]);
+  });
+
   it("retries a held legacy start on the named assistant even when another ranks first", async () => {
     const s = await boot({ harness: false, enabled: false, assistants: pair });
     const id = task("Explain the code");

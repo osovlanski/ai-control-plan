@@ -14,8 +14,8 @@ const previewed = (over: { chosen?: string | null; digest?: string | null; billi
 };
 
 describe("sendDecision (D2 defaults)", () => {
-  it("starts a confirmable subscription route, confirming exactly the previewed agent and digest", () => {
-    expect(sendDecision(previewed())).toEqual({ kind: "start", confirm: { assistantId: "personal-claude", compositionDigest: DIGEST } });
+  it("starts a confirmable subscription route, checking the digest without pinning the recommendation", () => {
+    expect(sendDecision(previewed())).toEqual({ kind: "start", compositionDigest: DIGEST });
     expect(sendDecision(previewed({ billing: "none" })).kind).toBe("start");
   });
   it("stops at the preview for metered API spend and unknown billing", () => {

@@ -175,7 +175,7 @@ export interface OpenedCandidate { slot: number; attemptId: string; assistantId:
 /** Validated start choices only. A web preview digest alone is checked at Start, never replayed. */
 export interface DirectPlan {
   modelOwner?: AssistantId;
-  confirm?: { assistantId?: string; compositionDigest?: string | null; overrides?: ComposerOverrides; model?: string };
+  confirm?: { assistantId?: string; compositionDigest?: string | null; overrides?: ComposerOverrides; model?: string; privateAlias?: boolean };
   limits?: Pick<AgentSpec["policy"], "permission" | "budget">;
 }
 
@@ -914,7 +914,8 @@ export class Orchestrator {
     // is a closed gate, never a second way to acquire a slot — the wake
     // transaction is the only grant — so anything arriving here unclaimed is a
     // defect that fails here instead of running outside the pool's capacity.
-    this.scheduler?.assertLaunchClaim(taskId, options.dispatchId);
+    this.scheduler?.assertLaunchClaim(taskId, options.dispatchId, options.directPlan?.confirm
+      ? { assistantId, attemptId: options.reservedAttemptId } : undefined);
     // P0-2 (§C.2.3): the EARLY autopilot launch check, so a doomed start does no work. It throws
     // the typed `AutopilotLaunchRefused`, which the scheduler parks by its reason. The same check
     // runs again, last, in the session runner (`beforeProviderStart`). Undefined for every task
@@ -2096,12 +2097,10 @@ export class Orchestrator {
   retryPlan(taskId: string): DirectPlan | undefined {
     const task = this.tasks.get(taskId);
     if (task?.state !== "WAITING_INPUT" || task.pause_kind !== "intervention_required" || task.mode !== "single") return;
-    const last = this.db.prepare(`SELECT a.kind, a.exit_proof, a.reason, a.launch_plan_json, d.reason AS refusal
-      FROM execution_attempts a LEFT JOIN dispatches d ON d.dispatch_id = a.dispatch_id
-      WHERE a.task_id = ? ORDER BY a.rowid DESC LIMIT 1`).get(taskId) as
-      { kind: string; exit_proof: string; reason: string; launch_plan_json: string | null; refusal: string | null } | undefined;
-    if (last?.kind !== "direct" || last.exit_proof !== "never_entered" ||
-        (last.reason !== "provider entry refused: quota_exhausted" && !["quota_exhausted", "composition_changed"].includes(last.refusal ?? ""))) return;
+    const last = this.db.prepare(`SELECT kind, exit_proof, launch_plan_json FROM execution_attempts
+      WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`).get(taskId) as
+      { kind: string; exit_proof: string; launch_plan_json: string | null } | undefined;
+    if (last?.kind !== "direct" || last.exit_proof !== "never_entered") return;
     const plan = directPlan(last.launch_plan_json);
     return plan?.confirm ? plan : undefined;
   }
@@ -2389,7 +2388,7 @@ export class Orchestrator {
   async handoff(taskId: string, to?: AssistantId, ticket?: TaskTicket): Promise<HandoffResult> {
     const row = this.tasks.get(taskId);
     if (!row) throw new Error(`Unknown task ${taskId}`);
-    if (this.retryPlan(taskId)) throw new Error("This start has saved choices. Try again on the original agent to keep its permissions.");
+    if (this.retryPlan(taskId)) throw new Error("This start has saved choices. Try again or name a different agent for the handoff.");
     if (this.handoffsInFlight.has(taskId)) throw new Error(`Task ${taskId} already has a pending manual continuation: another handoff is in progress`);
     this.assertNoMixedOwnership(taskId);
     const moveUpWait = this.moveUpWait(taskId);

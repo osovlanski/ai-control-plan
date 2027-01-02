@@ -80,7 +80,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   const [app, setApp] = useState<AskedApp | null>(null);
   const [sourceIdea, setSourceIdea] = useState<MissionIdeaSource>();
   /** One logical Send that passed the guard, kept across a retry so a lost response never makes a second task or run. */
-  const cleared = useRef<{ draft: Draft; confirm: { assistantId: string; compositionDigest: string } } | undefined>(undefined);
+  const cleared = useRef<{ draft: Draft; compositionDigest: string } | undefined>(undefined);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   /** The assistants a leading @mention may name. */
   const [agents, setAgents] = useState<MentionTarget[]>([]);
@@ -241,7 +241,7 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
   };
 
   /**
-   * Send (D1): preview, check it (D2, chat-send.ts), then create and start exactly that route with `confirm`.
+   * Send (D1): preview, check it (D2, chat-send.ts), then guard the first press with its digest. Named choices live on the mission.
    * Anything the guard will not start stops at the preview with the reason, and no mission exists. The create
    * and the start carry idempotency keys, so pressing Send again after a failure resumes the same request.
    */
@@ -275,15 +275,15 @@ export function NewTask({ onStarted, onPreviewed, draftHandle, conversation, act
           setNotice(decision.reason);
           return;
         }
-        cleared.current = { draft: { id: previewed.draftId, agentLaneSend, request: mission, key: newSendKey(), created: false }, confirm: decision.confirm };
+        cleared.current = { draft: { id: previewed.draftId, agentLaneSend, request: mission, key: newSendKey(), created: false }, compositionDigest: decision.compositionDigest };
       }
-      const { draft: mission, confirm } = cleared.current;
+      const { draft: mission, compositionDigest } = cleared.current;
       await create(mission);
       rememberRepo(chosen);
       try {
-        await api.start(mission.id, undefined, confirm.compositionDigest, { confirm, idempotencyKey: startKeyFor(mission.key) });
+        await api.start(mission.id, undefined, compositionDigest, { idempotencyKey: startKeyFor(mission.key) });
       } catch (e) {
-        if (e instanceof ApiError && e.reason === "route_changed") {
+        if (e instanceof ApiError && (e.reason === "route_changed" || e.reason === "composition_drift")) {
           await showCreated(mission);
           setNotice("The route changed between the proposal and the start, so nothing started. Review the new route, then run it.");
           return;

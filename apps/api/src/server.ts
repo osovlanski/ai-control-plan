@@ -68,7 +68,7 @@ import { ReviewLoops } from "./modules/review-loop.js";
 import { ReviewError, ReviewService } from "./modules/reviews.js";
 import { WorkspaceAuthority, WorkspaceError } from "./modules/harness/workspace-authority.js";
 import { TaskDiffReader } from "./modules/task-diff.js";
-import { routingHistory } from "./modules/router.js";
+import { routingHistory, selectorOffers } from "./modules/router.js";
 import { clearTaskStatus } from "./modules/clear-trial.js";
 import { sizeTableRechecks } from "./modules/size-table-recheck.js";
 import { TaskEventBus } from "./modules/sse.js";
@@ -2037,7 +2037,7 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         // Before the route and the composition, which write their own records.
         if (admission && !admission.holds(tickets.get(req))) return admissionRefused(reply);
         const retry = row.state === "WAITING_INPUT" && !isNarrow(req) ? orchestrator.retryPlan(taskId) : undefined;
-        if (retry && (rawConfirm !== undefined || Object.keys(rest).length || (retry.limits && !composer))) {
+        if (retry && (rawConfirm !== undefined || Object.keys(rest).length)) {
           return refuse(reply, 409, "invalid_state", "Retry the saved start unchanged with its original composer.");
         }
         if (row.state !== "CREATED" && !retry) {
@@ -2045,10 +2045,6 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         }
         // qcq-05: `deferToWindow` (tasks.start only; a narrow credential was refused above for sending it).
         const { deferToWindow, ...startBody } = rest;
-        if (retry?.confirm) {
-          if (retry.confirm.overrides && (needsBoundOverride(retry.confirm.overrides) || retry.confirm.compositionDigest)) startBody.overrides = retry.confirm.overrides;
-          else if (!retry.confirm.compositionDigest) startBody.assistantId = retry.confirm.assistantId;
-        }
         if (deferToWindow !== undefined && typeof deferToWindow !== "boolean") return refuse(reply, 400, "invalid_input", "deferToWindow must be a boolean");
         if (deferToWindow === true) {
           if (!(config.windowing ?? DEFAULT_WINDOWING).actOnRecommendation) {
@@ -2067,13 +2063,13 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
         const guard: StartGuard = {
           ticket: tickets.get(req),
           ...(deferToWindow === true ? { deferToWindow: true } : {}),
-          ...(retry ?? {}),
           ...(parsedConfirm.confirm ? { confirm: parsedConfirm.confirm } : {}),
           ...(key !== undefined ? { record: () => idempotency.record(kid, "task.start", key, print, taskId) } : {}),
           recorded: false,
         };
         // M2 S5: with the composer on, start confirms a composition. Off, nothing below it runs.
-        const out = composer ? await startComposed(taskId, startBody, guard) : await startRouted(taskId, startBody, guard);
+        const out = retry ? await resumeStart(taskId, retry, guard)
+          : composer ? await startComposed(taskId, startBody, guard) : await startRouted(taskId, startBody, guard);
         if (out.status === 200) {
           out.body = { ...out.body, taskId, state: tasks.get(taskId)?.state ?? "ROUTING", ...webLinkFor(taskId),
             startedAt: guard.startedAt, ...(key !== undefined ? { replayed: false } : {}) };
@@ -2085,6 +2081,33 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
       } finally { release(); }
     },
   );
+
+  const offersModel = (taskId: string, assistantId: string, model: string) =>
+    selectorOffers(config, registry.list(), tasks.get(taskId)?.run_as === "agent" ? "agent" : "plane", now(), model).owners.has(assistantId);
+
+  // Nothing entered the provider. Retry through the normal admission and account reservation,
+  // binding the actual choices again. Preview digests include changing telemetry and expire at Start.
+  const resumeStart = async (taskId: string, plan: DirectPlan, guard: StartGuard, to?: AssistantId): Promise<StartOutcome> => {
+    const saved = plan.confirm!;
+    const assistantId = to ?? saved.assistantId;
+    const model = to ? saved.overrides?.harness_model?.model : saved.model;
+    const unavailable = (why: string): StartOutcome => ({ status: 409, body: { reason: "saved_choice_unavailable",
+      error: `Cannot start on ${assistantId} with ${model ? `model ${model} and ` : ""}the saved permissions and budget. ${why}` } });
+    if (!assistantId || typeof assistantId !== "string" || (to && to === saved.assistantId)) return unavailable("Name a different agent for a handoff.");
+    if (!composer && (plan.limits || saved.compositionDigest || needsBoundOverride(saved.overrides))) return unavailable("The composer is unavailable.");
+    // A selector that vanished from every manifest must not become a private alias on retry.
+    if (model && !saved.privateAlias && !offersModel(taskId, assistantId, model)) return unavailable("This model is no longer offered.");
+    const overrides = needsBoundOverride(saved.overrides) || model ? { ...saved.overrides, harness_model: {
+      ...saved.overrides?.harness_model, assistantId, ...(model ? { model } : {}),
+    } } : undefined;
+    guard.confirm = { assistantId, model };
+    guard.limits = plan.limits;
+    const out = composer ? await startComposed(taskId, { assistantId, overrides }, guard) : await startRouted(taskId, { assistantId }, guard);
+    if (!guard.startedAt && (out.status === 400 || out.status === 422 || out.body.reason === "route_changed")) {
+      return unavailable(String(out.body.reason ?? out.body.error));
+    }
+    return out;
+  };
 
   /** `POST /api/tasks/:id/start` with the composer off: route, confirm, launch. */
   const startRouted = async (taskId: string, body: Record<string, unknown>, guard: StartGuard): Promise<StartOutcome> => {
@@ -2191,7 +2214,9 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     // The preview digest checked the press of Start. Only actual choices bind subsequent grants.
     if (guard.confirm?.model && guard.confirm.model !== binding?.selectedModel) return routeChanged(taskId);
     if (guard.confirm || boundOverride || overrides?.harness_model?.assistantId) {
-      guard.confirm = { ...guard.confirm, assistantId: chosen, overrides, model: binding?.selectedModel };
+      const model = binding?.selectedModel;
+      guard.confirm = { ...guard.confirm, assistantId: chosen, overrides, model,
+        ...(model && !offersModel(taskId, chosen, model) ? { privateAlias: true } : {}) };
     }
     if (binding && (guard.confirm || digest)) guard.limits = binding.limits;
     return launch(taskId, chosen as AssistantId, routingDecisionId, () => ({ explanation, composition: binding?.attempt ?? attempt ?? null }), guard, binding);
@@ -2259,6 +2284,13 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     async (req, reply) => {
       if (!tasks.get(req.params.id)) return reply.status(404).send({ error: "not found" });
       try {
+        const saved = orchestrator.retryPlan(req.params.id);
+        if (saved && req.body?.to) {
+          const out = await resumeStart(req.params.id, saved, { ticket: tickets.get(req), recorded: false }, req.body.to);
+          if (out.status === 202 && out.body.queued) return { deferred: "continuation", reason: out.body.reason };
+          if (out.status !== 200) return reply.status(out.status).send(out.body);
+          return { runId: out.body.runId, assistantId: out.body.assistantId };
+        }
         return await orchestrator.handoff(req.params.id, req.body?.to, tickets.get(req));
       } catch (err) {
         if (err instanceof AdmissionBlocked) return admissionRefused(reply);

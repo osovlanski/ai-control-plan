@@ -652,6 +652,37 @@ describe("a clear task that queued before a setting changed (review round 2, R2-
     await expect.poll(() => claims(id)).toBe(0);
   });
 
+  it("keeps a queued confirmation when only the quota reading changes", async () => {
+    const { holder, id } = await queued({}, undefined, undefined, "confirm");
+    rig!.db.prepare("INSERT INTO quota_snapshots(assistant_id,window,used_percent,source,observed_at) VALUES (?, '5h', 41, 'runtime-probe', ?)").run(ID, new Date().toISOString());
+    await rig!.built.scheduler.cancel(holder);
+    await rig!.built.scheduler.grantPass();
+    await done(id);
+    expect(stateOf(id).state).toBe("COMPLETED");
+    expect(started).toEqual([expect.objectContaining({ assistant: ID, model: "sonnet" })]);
+  });
+
+  it.each(["composer error", "disabled assistant"])("holds a queued read-only start on %s and retries with its choices", async fault => {
+    const { holder, id } = await queued({ overrides: { policy: { permission: "read-only" } } });
+    const { built, db } = rig!;
+    if (fault === "composer error") vi.spyOn(built.orchestrator.dispatchComposer!, "composeForDispatch").mockRejectedValueOnce(new Error("unavailable"));
+    else built.registry.setOperatorState(ID, "disabled");
+    await built.scheduler.cancel(holder);
+    await built.scheduler.grantPass();
+    await expect.poll(() => stateOf(id).state, { timeout: 25_000 }).toBe("WAITING_INPUT");
+    expect(started).toEqual([]);
+    expect((await built.app.inject({ method: "GET", url: `/api/tasks/${id}`, headers: rig!.auth() })).json().retryStart).toBe(true);
+    built.registry.setOperatorState(ID, "none");
+    let claimsAtEntry = 0;
+    onStart = () => { claimsAtEntry = claims(id); };
+    await post(`/api/tasks/${id}/start`);
+    await done(id);
+    expect(claimsAtEntry).toBe(1);
+    expect(started).toHaveLength(1);
+    expect(started[0]!.assistant).toBe(ID);
+    expect(db.prepare("SELECT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id=?").pluck().all(id)).toEqual(["read-only"]);
+  });
+
   it("replays a queued read-only override after restart", async () => {
     const { holder, id } = await queued({ overrides: { policy: { permission: "read-only" } } });
     await restart(() => {}, holder);
