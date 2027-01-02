@@ -109,8 +109,8 @@ export function timeRow(runs: readonly Run[], events: readonly TaskEvent[]): How
   return { id: "time", name: "Time", big: duration(ms), sub: sub && sub[0]!.toUpperCase() + sub.slice(1) };
 }
 
-export function checksRow(verification: VerificationView | null, detail: Pick<TaskDetail, "verification">): HowRow | null {
-  const tile = checksTile(verification, detail.verification);
+export function checksRow(verification: VerificationView | null, detail: Pick<TaskDetail, "verification">, events: readonly TaskEvent[] = []): HowRow | null {
+  const tile = checksTile(verification, detail.verification, events);
   if (tile.big === "None") return null;
   const checks = (verification?.checks ?? []).map((check, i) => ({ key: check.checkId ?? `${check.name}-${i}`, name: check.name, view: verificationCheckView(check) }))
     .filter(c => c.view.label === "failed" || c.view.label === "blocked")
@@ -125,8 +125,8 @@ export function checksRow(verification: VerificationView | null, detail: Pick<Ta
     const failed = Number.parseInt(tile.big, 10);
     return { ...row, big: failed ? `${failed} ${failed === 1 ? "check" : "checks"} failed` : "The checks failed", sub: tile.sub === "0 of 1 passed" ? "" : tile.sub };
   }
-  const words: Record<string, string> = { Blocked: "Checks blocked", Checking: "Checking" };
-  return { ...row, big: words[tile.big] ?? "Checks have no result", sub: tile.sub };
+  const words: Record<string, string> = { Blocked: "Checks blocked", "No result": "Checks have no result" };
+  return { ...row, big: words[tile.big] ?? tile.big, sub: tile.sub };
 }
 
 export function usedRow(runs: readonly Pick<Run, "usage">[], contextPercent?: number): HowRow | null {
@@ -169,7 +169,7 @@ export function howRows({ detail, events, finished, verification, contextPercent
   const last = runs.at(-1);
   if (!last) return [];
   const rows = [timeRow(runs, events)];
-  const checks = checksRow(verification, detail);
+  const checks = checksRow(verification, detail, events);
   if (checks) rows.push(checks);
 
   const used = usedRow(runs, contextPercent);

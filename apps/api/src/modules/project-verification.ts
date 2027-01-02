@@ -9,7 +9,14 @@ import {
 } from "@agent-plane/core";
 import type { NativeTestDependency } from "../config.js";
 import type { Db } from "../db/index.js";
+import { VERIFICATION_LIMIT_MS } from "./harness/control-plane-bridge.js";
 import { WorkspaceAuthority } from "./harness/workspace-authority.js";
+
+/** Only these blockers say nothing about whether the repository can run its checks. */
+export const CHECK_QUEUE_TIMEOUT = "other checks were still running";
+export function checkTimeout(ms: number): string {
+  return `ran out of time after ${ms % 60_000 === 0 ? ms / 60_000 + " minutes" : ms / 1_000 + " seconds"}`;
+}
 
 /** The quick ones first: a run that ends during the tests still has their results. */
 const SCRIPT_KINDS = ["typecheck", "lint", "test"] as const;
@@ -172,15 +179,19 @@ export function projectChecksOf(db: Db, repoPath: string): ProjectChecks | undef
     const { capabilities, warnings } = discoverProjectVerificationCapabilities(snapshot);
     if (capabilities.length === 0 && warnings.length > 0) return undefined;
     const kinds = capabilities.map(({ kind }) => kind);
+    // Ignore runs with only queue/suite timeouts. Any other block in the most
+    // recent informative run wins over a pass, including a timed-out install.
     const last = db.prepare(
-      `SELECT EXISTS (SELECT 1 FROM json_each(v.evaluation, '$.checks') c
-                WHERE json_extract(c.value, '$.checkId') LIKE 'project:%' AND json_extract(c.value, '$.status') = 'blocked') AS blocked
-         FROM verification_runs v JOIN runs r ON r.id = v.session_id JOIN tasks t ON t.id = r.task_id
+      `SELECT MAX(json_extract(c.value, '$.status') = 'blocked') AS blocked
+         FROM verification_runs v JOIN runs r ON r.id = v.session_id JOIN tasks t ON t.id = r.task_id,
+              json_each(v.evaluation, '$.checks') c
         WHERE t.repo_path = ? AND t.run_as IS NULL AND v.state = 'completed'
-          AND EXISTS (SELECT 1 FROM json_each(v.evaluation, '$.checks') c
-                WHERE json_extract(c.value, '$.checkId') LIKE 'project:%' AND json_extract(c.value, '$.status') IN ('passed', 'failed', 'blocked'))
-        ORDER BY v.rowid DESC LIMIT 1`,
-    ).get(repoPath) as { blocked: number } | undefined;
+          AND json_extract(c.value, '$.checkId') LIKE 'project:%'
+          AND json_extract(c.value, '$.status') IN ('passed', 'failed', 'blocked')
+          AND NOT (json_extract(c.value, '$.status') = 'blocked'
+                   AND COALESCE(json_extract(c.value, '$.summary'), '') IN (?, ?))
+        GROUP BY v.rowid ORDER BY v.rowid DESC LIMIT 1`,
+    ).get(repoPath, CHECK_QUEUE_TIMEOUT, checkTimeout(VERIFICATION_LIMIT_MS)) as { blocked: number } | undefined;
     const held = last?.blocked === 1 ? "checks-blocked-last-time" : !last && snapshot.lockfiles.length > 0 ? "checks-not-proven-to-run" : undefined;
     return { kinds, ...(held ? { held } : {}) };
   } catch {

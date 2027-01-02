@@ -76,6 +76,8 @@ import {
   type VerificationProviderRegistry,
   type VerificationRunResult,
 } from "./verification-providers.js";
+import { CHECK_QUEUE_TIMEOUT, checkTimeout } from "../project-verification.js";
+import { INSTALL_TIMEOUT } from "../install-for-checks.js";
 import {
   isProjectCheck,
   PROJECT_CHECK_WAIT_MS,
@@ -1107,7 +1109,7 @@ class RunContext {
         if (prepared.preflightFailure) {
           verificationRun = { evaluation: preflightEvaluation(prepared.preflightFailure), artifacts: [] };
         } else {
-          const supervised = await this.superviseVerification(specs);
+          const supervised = await this.superviseVerification(specs, prepared);
           if (supervised.kind !== "result") {
             this.interruptVerification(prepared, claimToken, supervised.kind);
             return this.completeInterruptedVerification(supervised.kind, "VERIFYING");
@@ -1142,10 +1144,10 @@ class RunContext {
       }
       verificationRun = supervised.result;
     }
-    return this.completeVerification(verificationRun);
+    return this.completeVerification(verificationRun, prepared?.install);
   }
 
-  private async completeVerification(verificationRun: VerificationRunResult | undefined): Promise<ExecutionResult> {
+  private async completeVerification(verificationRun: VerificationRunResult | undefined, saved?: PreparedVerification["install"]): Promise<ExecutionResult> {
     const verification = verificationRun?.evaluation;
     if (verification) {
       this.recordEvents([
@@ -1157,6 +1159,13 @@ class RunContext {
           payload: { passed: verification.passed, checks: verification.checks },
         },
       ]);
+    }
+    // The saved tree is the one we tested. Never stage output from the install or a project script.
+    if (saved) {
+      const checkpoint = { attempted: true, committed: true, checkpointId: saved.checkpointId, gitRef: saved.gitRef };
+      const interrupted = this.currentVerificationInterruption();
+      if (interrupted) return this.completeInterruptedVerification(interrupted, "VERIFYING", checkpoint, verificationRun);
+      return this.finalize("VERIFYING", "COMPLETED", { verification, verificationArtifacts: verificationRun?.artifacts, checkpoint });
     }
     const checkpointResult = await this.supervise(() => this.attemptCheckpoint("completion"));
     if (checkpointResult.kind !== "result") {
@@ -1262,36 +1271,66 @@ class RunContext {
     catch { /* best effort: terminal H-I3 result must still be written */ }
   }
 
-  private async superviseVerification(specs: ExecutionRequest["verification"]): Promise<
+  private checkPhase(note: "checks_waiting" | "checks_running"): void {
+    this.recordEvents([{ runId: this.sessionId as never, ts: this.iso(), type: "phase",
+      summary: note === "checks_waiting" ? "Checks wait for another mission's checks" : "Checking", payload: { note } }]);
+  }
+
+  private async superviseVerification(specs: ExecutionRequest["verification"], prepared?: PreparedVerification): Promise<
     | { kind: "result"; result: VerificationRunResult | undefined }
     | { kind: "cancelled" }
     | { kind: "deadline" }
   > {
     const allowance = this.ownChecksMs();
     let release: (() => void) | undefined;
+    const install = prepared?.install;
+    let authority = this.d.authority;
     try {
       // Preparation has already removed unchanged and dependency-blocked checks.
       if (specs.some(isProjectCheck) && this.request.policy.runAs !== "agent" && this.request.runSpec.isolation !== "review") {
         const wait = allowance === undefined ? Math.min(PROJECT_CHECK_WAIT_MS, this.hardDeadlineMs() - this.runner.clock()) : PROJECT_CHECK_WAIT_MS;
+        const waiting = this.runner.projectChecks.busy;
+        if (waiting) this.checkPhase("checks_waiting");
         const turn = await this.supervise(signal => this.runner.projectChecks.acquire(signal), wait);
         if (turn.kind === "cancelled") return turn;
         if (turn.kind === "deadline") return wait === PROJECT_CHECK_WAIT_MS
-          ? { kind: "result", result: this.blockedChecks(specs, "other checks were still running") } : turn;
+          ? { kind: "result", result: this.blockedChecks(specs, CHECK_QUEUE_TIMEOUT) } : turn;
         release = turn.result;
         // A stop or lease transfer can precede the next supervision poll.
         if (!this.d.store.renewLease(this.sessionId, this.lease)) throw new SessionFencedError(this.sessionId, "lease lost during verification");
         if (allowance !== undefined) this.checksSinceMs = this.runner.clock();
         const interruption = this.currentVerificationInterruption();
         if (interruption) return { kind: interruption };
+        if (waiting || install) this.checkPhase("checks_running");
+        if (install) {
+          const setup = await this.supervise(signal => install.turn.start(this.request.context.worktree!, install.gitRef, signal,
+            () => this.hardDeadlineMs() - this.runner.clock(), event => {
+              if (signal.aborted || this.currentVerificationInterruption()) return;
+              this.recordEvents([{ runId: this.sessionId as never, ts: this.iso(), type: "phase",
+                summary: `Package install ${event.ok ? "completed" : "failed"} for main ${event.commit} in ${event.durationMs} ms`,
+                payload: { note: "checks_install", ...event } }]);
+            }).catch(() => "The package install could not run"));
+          if (setup.kind === "cancelled") return setup;
+          if (setup.kind === "deadline") return { kind: "result", result: this.blockedChecks(specs, INSTALL_TIMEOUT) };
+          if (this.currentVerificationInterruption() === "cancelled") return { kind: "cancelled" };
+          if (typeof setup.result === "string") {
+            const reason = setup.result;
+            prepared!.outcomes = [...(prepared!.outcomes ?? []), ...specs.filter(isProjectCheck).map(check => ({
+              checkId: check.checkId, name: check.name, kind: check.kind, required: check.required,
+              passed: false as const, status: "blocked" as const, summary: reason,
+            }))];
+            specs = specs.filter(check => !isProjectCheck(check));
+          } else authority = setup.result;
+        }
       }
-      const run = await this.supervise((signal) => this.runVerification(specs, signal));
+      const run = await this.supervise((signal) => this.runVerification(specs, signal, authority));
       // Complete the durable verification run with the checks that actually ended.
       if (run.kind === "deadline" && allowance !== undefined) {
         return { kind: "result", result: this.blockedChecks(specs, this.checksTimeoutReason()) };
       }
       return run;
     } finally {
-      release?.();
+      try { install?.turn.close(); } finally { release?.(); }
     }
   }
 
@@ -1300,8 +1339,7 @@ class RunContext {
   }
 
   private checksTimeoutReason(): string {
-    const ms = this.ownChecksMs()!;
-    return `ran out of time after ${ms % 60_000 === 0 ? ms / 60_000 + " minutes" : ms / 1_000 + " seconds"}`;
+    return checkTimeout(this.ownChecksMs()!);
   }
 
   private blockedChecks(specs: ExecutionRequest["verification"], summary: string): VerificationRunResult {
@@ -2202,9 +2240,10 @@ class RunContext {
   private async runVerification(
     specs: ExecutionRequest["verification"],
     signal?: AbortSignal,
+    authority = this.d.authority,
   ): Promise<VerificationRunResult | undefined> {
     return (this.d.verificationProviders ?? DEFAULT_VERIFICATION_PROVIDERS).run(specs, {
-      authority: this.d.authority,
+      authority,
       worktreePath: this.request.context.worktree?.worktreePath,
       signal,
       ...(this.request.policy.runAs === "agent" ? { repositoryCommands: "refused" as const } : {}),

@@ -9,7 +9,7 @@
  *  - runs declared verification commands as its own child process: cwd pinned
  *    INSIDE the validated session worktree, environment rebuilt from a strict
  *    allowlist minus a dangerous-name blocklist (no provider credentials; HOME
- *    repointed at the worktree so dotfile creds are unreachable), output and
+ *    set to the worktree or an empty directory for a managed install), output and
  *    wall-clock capped, no dynamic interpolation of untrusted strings.
  *
  * Scope honesty (§3): this governs HARNESS-owned activity only. The provider
@@ -20,7 +20,7 @@
  * does not reap a deeper descendant tree that escaped its group. Upgrade to a
  * cgroup/job-object confinement with the remote-runner boundary if it matters.
  */
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import {
   closeSync,
   constants as fsConstants,
@@ -33,6 +33,9 @@ import {
   realpathSync,
   writeSync,
 } from "node:fs";
+import { homedir } from "node:os";
+import { promisify } from "node:util";
+import { INCARNATION_ENV } from "./provider-processes.js";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 
 export class WorkspaceError extends Error {
@@ -87,7 +90,32 @@ export class WorkspaceAuthority {
       /** Extra env var names allowed through to verification commands (blocklist still applies). */
       envAllowlist?: string[];
     },
+    private readonly verification?: { home: string; incarnation?: string; onSpawn?: (pid: number) => void },
   ) {}
+
+  /** A fresh authority for just this suite. No HOME shared with the agent or other suites. */
+  forChecks(home: string, incarnation?: string, onSpawn?: (pid: number) => void): WorkspaceAuthority {
+    return new WorkspaceAuthority(this.opts, { home, incarnation, onSpawn });
+  }
+
+  /** Resolve the operator's store outside any mission, before switching HOME. */
+  async pnpmStore(signal: AbortSignal): Promise<string> {
+    const home = homedir();
+    const { stdout } = await promisify(execFile)("pnpm", ["store", "path"], {
+      cwd: home, env: { ...this.reducedEnv(), HOME: home }, timeout: 15_000, signal,
+    });
+    const store = stdout.trim();
+    if (!isAbsolute(store) || /[\r\n]/.test(store)) throw new Error("pnpm store path unavailable");
+    return store;
+  }
+
+  /** Never allow install or cleanup at a root, in a checkout, or in the restricted tree. */
+  ordinaryWorktree(path: string): boolean {
+    const root = realpathSync(this.opts.worktreeRoot);
+    const agent = this.opts.agentWorktreeRoot;
+    return realpathSync(path) === path && contains(root, path) &&
+      !(agent && existsSync(agent) && (path === realpathSync(agent) || contains(realpathSync(agent), path)));
+  }
 
   /**
    * Re-validate + canonicalize the repo/worktree roots. A rejection here is
@@ -163,6 +191,7 @@ export class WorkspaceAuthority {
    */
   async runCommand(spec: {
     command: string;
+    installStore?: string;
     /** The validated session worktree (from {@link validateRoots}). */
     worktreePath: string;
     /** Working dir — defaults to `worktreePath`; if given, must resolve inside it. */
@@ -182,16 +211,24 @@ export class WorkspaceAuthority {
     }
     const cap = spec.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
     const env = this.reducedEnv();
-    env.HOME = worktree; // no ambient HOME — provider dotfiles must be unreachable
+    env.HOME = this.verification?.home ?? worktree;
+    if (this.verification?.incarnation) env[INCARNATION_ENV] = this.verification.incarnation;
+    if (spec.installStore) {
+      if (!this.verification || !isAbsolute(spec.installStore)) throw new WorkspaceError("install", "missing private HOME or store");
+      env.npm_config_store_dir = spec.installStore;
+      env.CI = "true";
+    }
+    if (spec.signal?.aborted) throw new WorkspaceError("cancelled", "command cancelled");
 
     return new Promise((resolveResult) => {
-      const child = spawn(spec.command, {
+      const child = spawn(spec.installStore ? "nice -n 10 " + spec.command : spec.command, {
         cwd,
         env,
         shell: true,
         detached: true, // own process group so a shell-spawned grandchild dies too
         stdio: ["ignore", "pipe", "pipe"],
       });
+      if (child.pid) this.verification?.onSpawn?.(child.pid);
       let stdout = "";
       let stderr = "";
       let bytes = 0;

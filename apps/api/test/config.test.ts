@@ -132,6 +132,13 @@ describe("workspace config", () => {
     expect(written).toContain("execution.harnessModes");
   });
 
+  it("enables installation only with an explicit boolean", () => {
+    writeCfg("execution:\n  installForChecks: true\n");
+    expect(loadConfig(env()).execution.installForChecks).toBe(true);
+    writeCfg('execution:\n  installForChecks: "false"\n');
+    expect(() => loadConfig(env())).toThrow(/execution.installForChecks must be a boolean/);
+  });
+
   it("defaults OFF in a non-personal workspace too", () => {
     expect(loadConfig(env({ AGENT_PLANE_WORKSPACE: "work" })).execution.harnessModes.single).toBe(false);
   });

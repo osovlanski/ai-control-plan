@@ -70,18 +70,32 @@ export function usageTotals(runs: readonly Pick<Run, "usage">[]) {
   return { input: sum("inputTokens"), output: sum("outputTokens"), costUsd: sum("costUsd") };
 }
 
-export function checksTile(verification: VerificationView | null, summary: TaskVerificationSummary | null | undefined): Omit<MissionTile, "name"> {
+export function waitingForChecks(events: readonly TaskEvent[], runId: string): boolean {
+  const latest = events.filter(e => e.run_id === runId && e.type === "phase" &&
+    (e.payload?.note === "checks_waiting" || e.payload?.note === "checks_running")).sort((a, b) => b.seq - a.seq)[0];
+  return latest?.payload?.note === "checks_waiting";
+}
+
+export function checksTile(verification: VerificationView | null, summary: TaskVerificationSummary | null | undefined,
+  events: readonly TaskEvent[] = []): Omit<MissionTile, "name"> {
   const labels = verification?.checks.map(c => verificationCheckView(c).label);
   const n = (label: "passed" | "failed" | "skipped" | "blocked") => (labels ? labels.filter(l => l === label).length : summary?.checks[label] ?? 0);
   const word = verification ? verificationVerdict(verification).label : summary ? verificationSummaryLabel(summary) : null;
   if (!word) return { big: "None", sub: "Agentic OS ran none" };
+  if (word === "in progress" && summary && waitingForChecks(events, summary.sessionId))
+    return { big: "Waiting for a turn", sub: "Checks wait for another mission’s checks", tone: "wait" };
   if (word === "in progress") return { big: "Checking", sub: "Not finished yet", tone: "wait" };
   if (word === "interrupted") return { big: "No result", sub: "The checks were interrupted", tone: "wait" };
   if (word === "result unavailable") return { big: "No result", sub: "The checks left no result", tone: "wait" };
   const ran = n("passed") + n("failed") + n("blocked");
   const skipped = n("skipped") ? `, ${n("skipped")} skipped` : "";
   if (word === "failed") return { big: n("failed") ? `${n("failed")} failed` : "Failed", sub: `${n("passed")} of ${ran} passed${skipped}`, tone: "bad" };
-  if (word === "blocked") return { big: "Blocked", sub: `${count(n("blocked"), "check")} could not run${skipped}`, tone: "wait" };
+  if (word === "blocked") {
+    const why = verification?.checks.find(c => c.status === "blocked")?.summary.replace(/^blocked: /, "");
+    return { big: "Blocked", sub: why || `${count(n("blocked"), "check")} could not run${skipped}`, tone: "wait" };
+  }
+  if (ran === 0 && verification?.checks.some(c => c.status === "skipped" && c.summary.includes("never run as the plane user for an agent task")))
+    return { big: "Checks weren’t run", sub: "This mission ran as the restricted user", tone: "wait" };
   // A pass where every check was skipped checked nothing, so it doesn't claim one.
   if (ran === 0) return { big: "None", sub: "There was nothing to check" };
   return { big: `${n("passed")} of ${ran}`, sub: `Passed${skipped}`, tone: "good" };
@@ -126,7 +140,7 @@ export function missionTiles({ detail, events, verification, chosen }: {
     const more = files.length > 1 ? ` and ${files.length - 1} more` : "";
     tiles.push({ name: "Changes", big: files.length ? count(files.length, "file") : "None", sub: files.length ? `${fileName(files[0]!)}${more}` : "No files changed" });
   }
-  if (runs.length || detail.verification) tiles.push({ name: "Checks", ...checksTile(verification, detail.verification) });
+  if (runs.length || detail.verification) tiles.push({ name: "Checks", ...checksTile(verification, detail.verification, events) });
   tiles.push({ name: "Usage", ...usageTile(runs) }, { name: "Agent", ...agentTile(runs, chosen) },
     { name: "Setup", big: detail.repo_path ? fileName(detail.repo_path) : "No repository", sub: "Skills, tools and saved points" });
   return tiles;

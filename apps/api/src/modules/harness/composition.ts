@@ -15,6 +15,7 @@ import { join } from "node:path";
 import type { ResolvedConfig } from "../../config.js";
 import type { Db } from "../../db/index.js";
 import type { CheckpointService } from "../checkpoint.js";
+import { reapInstalls } from "../install-for-checks.js";
 import { checkInstall, isFrozenInstall } from "./install-rule.js";
 import { reviewRules } from "../review-rules.js";
 import type { Registry } from "../registry.js";
@@ -25,7 +26,7 @@ import { HarnessBridge } from "./control-plane-bridge.js";
 import { deriveEnvelopeUpdate } from "./envelope-derivation.js";
 import { EventRecorder } from "./event-recorder.js";
 import { snapshotQuota } from "./quota-snapshot.js";
-import { ProviderProcessTracker, markIncarnation, reapStrayAgentUnits, reapStrayProviders } from "./provider-processes.js";
+import { ProviderProcessTracker, processAlive, markIncarnation, reapStrayAgentUnits, reapStrayProviders } from "./provider-processes.js";
 import { recoveryStopFor, releaseRecoveryStop } from "../attempts.js";
 import { exitEvidence } from "../exit-evidence.js";
 import { HarnessRecovery } from "./recovery.js";
@@ -118,7 +119,7 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
   const verificationStore = new VerificationStore(db);
   // F2: stamp this incarnation before any provider can be spawned, so a later
   // boot can tell this process's strays from a live sibling's.
-  markIncarnation(config.dir);
+  const incarnation = markIncarnation(config.dir);
   const processes = new ProviderProcessTracker(undefined, deps.onInfo, config.dir);
   let bootSweepPending = false;
   const harnessRecovery = new HarnessRecovery({
@@ -154,7 +155,7 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
         if (!issued && target.attemptId) releaseRecoveryStop(db, target.attemptId);
         return issued && gone();
       }, { log: deps.onInfo });
-      return units.then(() => reapStrayProviders(config.dir, { log: deps.onInfo }));
+      return units.then(() => reapStrayProviders(config.dir, { log: deps.onInfo })).then(() => reapInstalls(authority, config.dir));
     },
     sweepProfiles: () => {
       // On boot no runner is alive (§9), so a lease a dead incarnation left on a terminal session
@@ -371,7 +372,17 @@ export function buildHarnessComposition(deps: HarnessCompositionDeps): HarnessCo
     checkpoints,
     registry,
     authority,
-    verificationCoordinator: new VerificationCoordinator(verificationStore, checkpoints, authority, undefined, config.policy.nativeTestDependencies),
+    verificationCoordinator: new VerificationCoordinator(verificationStore, checkpoints, authority, undefined, config.policy.nativeTestDependencies,
+      config.execution.installForChecks ? {
+        dir: config.dir, incarnation,
+        // Use the existing boot reap for this plane's detached installation and check groups.
+        onSpawn: pid => processes.track("project-checks", { pid, spawnedAt: new Date().toISOString(), alive: () => processAlive(pid) }),
+        eligible: (request, sessionId) => {
+          const task = tasks.get(request.taskId);
+          return !!task && !deps.approvalsHeld?.(sessionId) && task.repo_path === request.context.worktree?.repoPath && task.run_as !== "agent" &&
+            !reviewRules(db, request.taskId) && !deps.autopilotTask?.(request.taskId);
+        },
+      } : undefined),
     softThresholdPct: config.failover.softThresholdPct,
     ...(config.execution.maxConcurrentProviderStarts ? { maxConcurrentProviderStarts: config.execution.maxConcurrentProviderStarts } : {}),
     handoff: new HandoffService(db),

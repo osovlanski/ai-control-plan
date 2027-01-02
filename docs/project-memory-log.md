@@ -678,7 +678,7 @@ Extra checks, 2026-10-31, not gating:
 
 ## 2026-10-30 — Project verification skips unchanged runs and blocks on missing dependencies (SHIPPED)
 
-- **The coordinator settles project checks (`project:*`) before the Harness runs them.** A run whose checkpoint saw no changed files, and whose worktree git shows HEAD at the base commit with a clean tree, skips them (`skipped`, not required, reason recorded on the plan decision as `skipped:unchanged`), so a read-only task completes. Otherwise, a lockfile with no `node_modules` (or Yarn `.pnp.cjs`) makes them `blocked`, still required, with the install command in the summary; nothing is installed automatically (owner decision, needs network). Any doubt (git error, uninspectable tree) verifies as before, and a check that ran and failed still fails. The task still parks in `WAITING_INPUT` on a blocked check, under the orchestrator's existing "verification failed" notice.
+- **The coordinator settles project checks (`project:*`) before the Harness runs them.** A run whose checkpoint saw no changed files, and whose worktree git shows HEAD at the base commit with a clean tree, skips them (`skipped`, not required, reason recorded on the plan decision as `skipped:unchanged`), so a read-only task completes. Otherwise, a lockfile with no `node_modules` (or Yarn `.pnp.cjs`) makes them `blocked`, still required, with the install command in the summary; automatic installation was originally excluded because it needs network access (superseded only for the opt-in main-package case on 2027-01-02). Any doubt (git error, uninspectable tree) verifies as before, and a check that ran and failed still fails. The task still parks in `WAITING_INPUT` on a blocked check, under the orchestrator's existing "verification failed" notice.
 
 ## 2026-10-30 — Restart after a crash, phase 7 resume (SHIPPED)
 
@@ -2300,3 +2300,7 @@ The owner chose to refuse splits of app-bound missions until a part can declare 
 - The check is a model's opinion about text from the web, so the pages never call a tool safe. They say the score, what was found, how many files can run, and link to the very commit that was read.
 - Only skills can be installed from a find. A plugin, a hook, an agent and a rule keep the words they had, and can leave the list. A tool can be updated when Cockpit knows its page. What came from the shared library has none.
 - A look takes up to two minutes and a little of the Claude plan. It takes no admission ticket, because it changes nothing and a restart must not wait for it. The install and the dismissal take one.
+
+## 2027-01-02 — Main's packages before project checks (SHIPPED, opt-in)
+
+Itay authorized the plane to install packages already on origin's main after saving a changed mission, solely for project verification. This narrows the October 30 decision. `execution.installForChecks` defaults to false. The December 26 install rule must agree again at the front of the queue. No standing permission extends to a review, read-only work, Autopilot or the restricted user. Approval of the feature does not authorize enabling it on a server.

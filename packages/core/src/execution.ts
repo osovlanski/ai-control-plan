@@ -81,10 +81,10 @@ export interface ExecutionPolicy {
    * approval expires and the run is cancelled (never approved). Absent = approval waits count
    * against `hardMs`, as before.
    *
-   * `verificationMs`: the plane's own checks have this much time of their own, counted from when
-   * the assistant finished; they cost no quota, and `hardMs` bounds the assistant. Absent = the
-   * checks count against `hardMs`, as before. So the run's wall-clock ceiling is
-   * `hardMs + approvalWaitMs + verificationMs`.
+   * `verificationMs` gives the plane its own budget for verification, including any install.
+   * A project suite can wait up to two hours for a turn before its budget starts. Recovery
+   * allows `hardMs + approvalWaitMs + 2 hours + verificationMs`. Without a separate budget
+   * the checks and their wait still count against `hardMs`.
    */
   timeout: { idleMs?: number; hardMs: number; approvalWaitMs?: number; verificationMs?: number };
   /** Existing type. The Harness enforces; the Control Plane defines. */
