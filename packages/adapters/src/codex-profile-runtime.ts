@@ -1,4 +1,4 @@
-import { NotSupportedError, type RunSpec } from "@agent-plane/core";
+import { codexCallableTools, NotSupportedError, type RunSpec } from "@agent-plane/core";
 import { codexConfigArgs, codexProfileConfig } from "./codex-probe.js";
 import type { CodexAppServerProtocol, RpcFrame } from "./codex-app-server-protocol.js";
 import { codexInstalledServer } from "./installed-agents.js";
@@ -38,7 +38,7 @@ export function profileSettingsFor(run: RunSpec) {
   // that save with nobody there. Quoted, because the tool name holds a dot.
   const allowedAhead = Object.entries(p.launch.mcpServers ?? {}).flatMap(([name, server]) => {
     const release = codexInstalledServer(server);
-    return [...release?.readTools ?? [], ...(run.permissionPolicy.mode === "read-only" ? [] : release?.unattendedWriteTools ?? [])].map(tool =>
+    return codexCallableTools(release, run.permissionPolicy.mode === "read-only").map(tool =>
       `mcp_servers.${name}.tools.${JSON.stringify(tool)}.approval_mode="approve"`);
   });
   const lines = codexConfigArgs({ ...config, ...(instructions ? { developer_instructions: instructions } : {}), cli_auth_credentials_store: "file", forced_login_method: "chatgpt",

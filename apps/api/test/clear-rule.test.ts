@@ -11,6 +11,7 @@ import { configureExitProofs } from "../src/modules/attempts.js";
 import { clearTaskStatus, clearTrial, failedFirstTry } from "../src/modules/clear-trial.js";
 import { FakeExitEvidence, setExitEvidence } from "../src/modules/exit-evidence.js";
 import { plannedEffortForRequest } from "../src/modules/model-selection.js";
+import * as routing from "../src/modules/router.js";
 import { route, routeInputs, type RouteOptions } from "../src/modules/router.js";
 import { buildServer } from "../src/server.js";
 import { bootRig, type Rig } from "./helpers/composer-cockpit.js";
@@ -35,7 +36,7 @@ beforeEach(() => {
     return start.apply(this, args);
   });
 });
-afterEach(async () => { vi.restoreAllMocks(); await rig?.built.orchestrator.shutdown(); await rig?.close(); rig = undefined; });
+afterEach(async () => { vi.restoreAllMocks(); await rig?.built.orchestrator.shutdown(); await rig?.built.app.close(); await rig?.close(); rig = undefined; });
 /** `checks`: whether the project's tests pass, fail once and then pass, or always fail. */
 const boot = async (checks: "pass" | "fail-once" | "fail" = "pass", configure: (c: ResolvedConfig) => void = () => {}, models = ["opus", "sonnet"], guarded = false) => {
   writes = checks !== "pass";
@@ -138,6 +139,20 @@ describe("a clear task with the rule on", () => {
     expect(JSON.stringify(shown.composition)).toContain("the clear-task rule");
     delete rig!.config.models.clearTaskRule;
     expect((await preview()).explanation.taskClear.choice).toBeUndefined();
+  });
+
+  it("keeps model-only requests on the advertising assistant and refuses a conflicting pin", async () => {
+    await boot("pass", c => { (c.assistants as Record<string, unknown>)[CODEX] = fake("codex", ["gpt-6.2-sol"]); });
+    const route = (model: string, assistantId?: string) => rig!.built.orchestrator.routeTask(
+      task("Explain the code", { overrides: { model, assistantId } }), "intake").explanation.chosen;
+    expect(route("gpt-6.2-sol")).toBe(CODEX);
+    expect(route("sonnet")).toBe(ID);
+    expect(route("gpt-6.2-sol", ID)).toBeFalsy();
+    expect(route("private-alias", ID)).toBe(ID);
+    const id = task("Explain the code", { overrides: { model: "gpt-6.2-sol" } });
+    await expect(rig!.built.orchestrator.startParallel(id, [ID, CODEX] as never, "compare")).rejects.toThrow("does not advertise");
+    expect(stateOf(id).state).toBe("CREATED");
+    expect(started).toHaveLength(0);
   });
 
   it("works with the small-task rule off, and each can be off alone", async () => {
@@ -443,7 +458,8 @@ const restart = async (change: (c: ResolvedConfig) => void, holder?: string, cra
   const old = rig!.built;
   old.scheduler.stop();
   // A crashed plane ends nothing on its way out.
-  if (!crashed) { await old.orchestrator.shutdown(); await old.app.close(); }
+  if (!crashed) await old.orchestrator.shutdown();
+  await old.app.close(); // Stop the old credential sweep before closing the test database.
   change(rig!.config);
   const built = buildServer({ config: rig!.config, db: rig!.db });
   rig!.built = built;
@@ -591,8 +607,10 @@ describe("a clear task that queued before a setting changed (review round 2, R2-
   const ACCOUNT = "account:acct";
   const claims = (id: string) => (rig!.db.prepare("SELECT COUNT(*) AS n FROM resource_claims WHERE task_id = ? AND resource = ? AND released_at IS NULL").get(id, ACCOUNT) as { n: number }).n;
   /** One place on the account, taken by a run that waits for an approval, and a clear task behind it that was routed to Sonnet. */
-  const queued = async (body: object = {}) => {
+  const queued = async (body: object = {}, sizing?: "judge" | "words", model?: string, web: boolean | "confirm" = false) => {
     await boot("pass", (c) => {
+      if (sizing) delete c.models.clearTaskRule;
+      if (sizing === "judge") c.decisions.sites["task-classifier"].mode = "applied";
       c.policy.approvalMode = "prompt-on-escalation";
       c.accounts = { enforce: true, defaultLimit: null, maxInheritedKeys: 3, groups: { acct: { provider: "fake", limit: 1, members: [{ assistant: ID as never, runAs: "plane" }] } } };
     });
@@ -600,14 +618,128 @@ describe("a clear task that queued before a setting changed (review round 2, R2-
     const holder = task("Hold the account [FAKE:APPROVAL]");
     await post(`/api/tasks/${holder}/start`);
     await expect.poll(() => rig!.db.prepare("SELECT 1 FROM approvals WHERE state = 'pending'").get(), { timeout: 25_000 }).toBeTruthy();
-    const id = task(CLEAR);
+    const question = "Explain in one short sentence why 2 + 3 = 5. Do not use tools, inspect files, or modify anything.";
+    if (sizing === "judge") {
+      const { createHash } = await import("node:crypto");
+      const { TASK_JUDGE_MODEL, WIRE_QUESTIONS } = await import("../src/modules/jev-task-shadow.js");
+      const hash = createHash("sha256").update(JSON.stringify([TASK_JUDGE_MODEL, WIRE_QUESTIONS, question])).digest("hex");
+      rig!.db.prepare("INSERT INTO task_size_answers(question_sha256,sent_at,reserved_nano,outcome,level,high_stakes) VALUES(?,?,1,'answered','trivial',0)")
+        .run(hash, new Date().toISOString());
+    }
+    const id = task(sizing === "judge" ? question : sizing === "words" ? SMALL_CLEAR : CLEAR, model ? { overrides: { model } } : {});
+    if (web) {
+      const preview = await post(`/api/tasks/${id}/compose`);
+      expect(preview.compositionDigest).toBeTruthy();
+      body = web === "confirm" ? { confirm: { assistantId: ID, compositionDigest: preview.compositionDigest } } : { ...body, compositionDigest: preview.compositionDigest };
+    }
     const res = await rig!.built.app.inject({ method: "POST", url: `/api/tasks/${id}/start`, headers: rig!.auth(), payload: body });
     expect(res.statusCode, res.body).toBe(202);
-    expect(decided(id).taskClear.choice).toMatchObject({ step: "first", selector: "sonnet" });
+    if (sizing) expect(decided(id).modelSelection).toMatchObject({ selector: "sonnet", source: "task-size" });
+    else if (!model) expect(decided(id).taskClear.choice).toMatchObject({ step: "first", selector: "sonnet" });
     started = [];
     return { holder, id };
   };
   const done = async (id: string) => { await expect.poll(() => stateOf(id).state, { timeout: 25_000 }).toMatch(/^(COMPLETED|WAITING_INPUT|FAILED)$/); await rig!.built.orchestrator.waitForSettled(id); };
+
+  it.each(["off", "shadow", "size-off"] as const)("redecides on the held assistant after a size rollback to %s", async mode => {
+    const { holder, id } = await queued({}, mode === "size-off" ? "words" : "judge");
+    await restart(c => {
+      if (mode === "size-off") c.models.smallTaskRule = false;
+      else c.decisions.sites["task-classifier"].mode = mode;
+    }, holder);
+    await done(id);
+    expect(started.map(s => [s.assistant, s.model])).toEqual([[ID, "opus"]]);
+    await expect.poll(() => claims(id)).toBe(0);
+  });
+
+  it("keeps a queued confirmation when only the quota reading changes", async () => {
+    const { holder, id } = await queued({}, undefined, undefined, "confirm");
+    rig!.db.prepare("INSERT INTO quota_snapshots(assistant_id,window,used_percent,source,observed_at) VALUES (?, '5h', 41, 'runtime-probe', ?)").run(ID, new Date().toISOString());
+    await rig!.built.scheduler.cancel(holder);
+    await rig!.built.scheduler.grantPass();
+    await done(id);
+    expect(stateOf(id).state).toBe("COMPLETED");
+    expect(started).toEqual([expect.objectContaining({ assistant: ID, model: "sonnet" })]);
+  });
+
+  it.each(["composer error", "disabled assistant"])("holds a queued read-only start on %s and retries with its choices", async fault => {
+    const { holder, id } = await queued({ overrides: { policy: { permission: "read-only" } } });
+    const { built, db } = rig!;
+    if (fault === "composer error") vi.spyOn(built.orchestrator.dispatchComposer!, "composeForDispatch").mockRejectedValueOnce(new Error("unavailable"));
+    else built.registry.setOperatorState(ID, "disabled");
+    await built.scheduler.cancel(holder);
+    await built.scheduler.grantPass();
+    await expect.poll(() => stateOf(id).state, { timeout: 25_000 }).toBe("WAITING_INPUT");
+    expect(started).toEqual([]);
+    expect((await built.app.inject({ method: "GET", url: `/api/tasks/${id}`, headers: rig!.auth() })).json().retryStart).toBe(true);
+    built.registry.setOperatorState(ID, "none");
+    let claimsAtEntry = 0;
+    onStart = () => { claimsAtEntry = claims(id); };
+    await post(`/api/tasks/${id}/start`);
+    await done(id);
+    expect(claimsAtEntry).toBe(1);
+    expect(started).toHaveLength(1);
+    expect(started[0]!.assistant).toBe(ID);
+    expect(db.prepare("SELECT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id=?").pluck().all(id)).toEqual(["read-only"]);
+  });
+
+  it("replays a queued read-only override after restart", async () => {
+    const { holder, id } = await queued({ overrides: { policy: { permission: "read-only" } } });
+    await restart(() => {}, holder);
+    await done(id);
+    expect(started).toHaveLength(1);
+    expect(rig!.db.prepare("SELECT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id=?").pluck().get(id)).toBe("read-only");
+    await expect.poll(() => claims(id)).toBe(0);
+  });
+
+  it.each(["automatic", "web", "unmetered", "assistant", "model", "confirm"])("respects %s selection when a second account is available after restart", async (choice) => {
+    const { holder, id } = await queued(choice === "assistant" ? { assistantId: ID } : {}, undefined, choice === "model" ? "sonnet" : undefined, choice === "confirm" ? "confirm" : choice === "web");
+    const other = "other-claude";
+    rig!.built.cooldowns.penalize(ID, "limit", "out of quota", new Date(Date.now() + 3_600_000).toISOString());
+    await restart(c => {
+      (c.assistants as Record<string, unknown>)[other] = fake("claude-code", ["opus", "sonnet"]);
+      if (choice === "web") c.policy.approvalMode = "auto-approve"; // A restart cannot loosen the previewed policy.
+      if (choice === "confirm") c.policy.approvalMode = "read-only"; // A changed explicit confirmation must still stop.
+      if (choice !== "unmetered") c.accounts!.groups.second = { provider: "fake", limit: 1, members: [{ assistant: other as never, runAs: "plane" }] };
+    }, holder);
+    await rig!.built.scheduler.grantPass();
+    expect(claims(id)).toBe(0);
+    const pinned = choice === "assistant" || choice === "model" || choice === "confirm";
+    if (pinned) {
+      expect(stateOf(id).state).toBe("WAITING_RESOURCE");
+      expect(started).toHaveLength(0);
+      rig!.built.cooldowns.clear(ID);
+      await rig!.built.scheduler.grantPass();
+    }
+    await done(id);
+    if (choice === "confirm") {
+      expect(stateOf(id)).toEqual({ state: "WAITING_INPUT", pause: "intervention_required" });
+      expect(rig!.db.prepare("SELECT reason FROM dispatches WHERE task_id=?").pluck().get(id)).toBe("composition_changed");
+      expect(started).toEqual([]);
+      await expect.poll(() => claims(id)).toBe(0);
+      return;
+    }
+    expect(started).toEqual([expect.objectContaining({ assistant: pinned ? ID : other, model: "sonnet" })]);
+    expect(rig!.db.prepare("SELECT resource FROM resource_claims WHERE task_id=?").all(id))
+      .toEqual(choice === "unmetered" ? [] : [{ resource: pinned ? ACCOUNT : "account:second" }]);
+    expect(rig!.db.prepare("SELECT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id=?").pluck().get(id))
+      .toBe("prompt-on-escalation");
+  });
+
+  it("keeps the account place without claiming it when no alternative is eligible", async () => {
+    const { holder, id } = await queued({}, undefined, undefined, true);
+    rig!.built.cooldowns.penalize(ID, "limit", "out of quota", new Date(Date.now() + 3_600_000).toISOString());
+    await restart(() => {}, holder);
+    await rig!.built.scheduler.grantPass();
+    expect(stateOf(id).state).toBe("WAITING_RESOURCE");
+    expect(claims(id)).toBe(0);
+    expect(started).toHaveLength(0);
+    rig!.built.cooldowns.clear(ID);
+    await rig!.built.scheduler.grantPass();
+    await done(id);
+    expect(started).toHaveLength(1);
+    await expect.poll(() => claims(id)).toBe(0);
+  });
 
   it("keeps its choice when nothing changed", async () => {
     const { holder, id } = await queued();
@@ -675,6 +807,8 @@ describe("a redirected next try under accounts and restarts (review round 3)", (
     claude: { provider: "fake", limit: 1, members: [{ assistant: ID as never, runAs: "plane" as const }] },
     codex: { provider: "fake", limit: 1, members: [{ assistant: CODEX as never, runAs: "plane" as const }] } } });
   const setup = (enforce: boolean) => (c: ResolvedConfig) => {
+    // These account handoffs need a relay-capable destination. The fake really waits for an approval.
+    vi.spyOn(routing, "hasCodexRelay").mockImplementation(m => m?.providerDetail?.harness === "codex" && m.harness?.approvalRelay === true);
     (c.assistants as Record<string, unknown>)[CODEX] = fake("codex", ["gpt-6.2-sol"]);
     c.policy.approvalMode = "prompt-on-escalation";
     c.scheduler = { ...c.scheduler!, resources: { slot: 1 } };

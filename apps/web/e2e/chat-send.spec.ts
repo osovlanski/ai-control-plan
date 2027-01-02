@@ -2,7 +2,7 @@
  * Chat Send (docs/agentic-os-chat-send-plan.md, phase 0b). A real in-process Control Plane with the
  * Composer on, a loopback fake Cockpit and fake assistants: no credentials and no quota spend.
  *
- * Enter previews the mission, creates it and starts exactly that route with `confirm`, once. A question
+ * Enter previews the mission, creates it and checks its preview digest at start, once. A question
  * needs no repository where the workspace has a place for one. Metered API billing and a route nobody can
  * confirm stop at the preview with the reason, and no mission exists; a route that changed after the create
  * leaves the one mission, not started. The billing and route-change answers are the plane's
@@ -24,7 +24,7 @@ let h: Harness;
 let planeConfig: { composer: { requireRevision: boolean }; repoAllowlist: string[]; models: { selection: { applyEffort?: true } } };
 let consoleErrors: string[];
 
-test.beforeEach(async ({ context }) => {
+test.beforeEach(async ({ context }, info) => {
   root = mkdtempSync(join(tmpdir(), "chat-send-"));
   repo = join(root, "repo");
   mkdirSync(repo);
@@ -40,6 +40,11 @@ test.beforeEach(async ({ context }) => {
     planeConfig = config;
     config.repoAllowlist = [repo];
     config.policy.approvalMode = "auto-approve";
+    if (info.tags.includes("@quota")) {
+      config.policy.approvalMode = "prompt-on-escalation";
+      config.accounts = { enforce: true, defaultLimit: null, maxInheritedKeys: 3,
+        groups: { acct: { provider: "fake", limit: 1, members: [{ assistant: A, runAs: "plane" }] } } };
+    }
     config.execution = { harnessModes: { single: true } };
     config.registry.cockpit = { enabled: true, baseUrl: cockpit.url, tokenPath, maxCacheAgeHours: 48 };
     config.composer.enabled = true;
@@ -81,6 +86,83 @@ function countWrites(page: Page) {
 
 const tasksWith = (goal: string) => h.built.tasks.list().filter((t) => t.goal === goal);
 
+test("Try again keeps the confirmed agent and permission after the digest changes", async ({ context }) => {
+  const { built, db } = h;
+  const api = await h.privileged();
+  const id = built.tasks.create({ goal: "Summarise the parser module", repoPath: repo }).taskId;
+  const overrides = { policy: { permission: "read-only" } };
+  const digest = async () => (await (await api.post(`/api/tasks/${id}/compose`, { data: { overrides } })).json()).compositionDigest;
+  const compositionDigest = await digest();
+  expect(compositionDigest).toBeTruthy();
+  const launch = built.orchestrator.startTask.bind(built.orchestrator);
+  built.orchestrator.startTask = (...args) => {
+    built.orchestrator.startTask = launch;
+    built.cooldowns.penalize(A, "failure", "temporary failure");
+    return launch(...args);
+  };
+  const response = await api.post(`/api/tasks/${id}/start`, { data: { confirm: { assistantId: A, compositionDigest }, overrides } });
+  expect(response.status()).toBe(200);
+  await h.waitForState(id, "WAITING_INPUT");
+  built.cooldowns.clear(A);
+  const other = built.tasks.create({ goal: "Explain the parser", repoPath: repo }).taskId;
+  expect((await api.post(`/api/tasks/${other}/start`, { data: { assistantId: A } })).status()).toBe(200);
+  await h.waitForState(other, "COMPLETED");
+  db.prepare("INSERT INTO quota_snapshots(assistant_id,window,used_percent,source,observed_at) VALUES (?, '5h', 41, 'runtime-probe', ?)").run(A, h.clock.now().toISOString());
+  expect(await digest()).not.toBe(compositionDigest);
+  const page = await h.openApp(context);
+  await page.goto(`${h.origin}/#/shell/${id}`);
+  const retry = page.waitForResponse(r => r.url().endsWith(`/${id}/start`));
+  await page.getByRole("group", { name: "Why it stopped" }).getByRole("button", { name: "Try again" }).click();
+  expect((await retry).status()).toBe(200);
+  await h.waitForState(id, "COMPLETED");
+  expect(db.prepare("SELECT assistant_id FROM execution_attempts WHERE task_id=? AND entered_at IS NOT NULL").pluck().all(id)).toEqual([A]);
+  expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id=?").pluck().all(id)).toEqual(["read-only"]);
+  await api.dispose();
+});
+
+for (const timing of ["at entry", "while queued"]) {
+  test(`Send re-routes once when the recommended agent cools down ${timing}`, { tag: "@quota" }, async ({ context }) => {
+    const { built, db } = h;
+    const { page, shell, goal } = await composer(context);
+    const api = await h.privileged();
+    const cool = () => built.cooldowns.penalize(A, "failure", "temporary failure");
+    let holder: string | undefined;
+    if (timing === "while queued") {
+      holder = built.tasks.create({ goal: "Hold the account [FAKE:APPROVAL]", repoPath: repo }).taskId;
+      expect((await api.post(`/api/tasks/${holder}/start`, { data: { assistantId: A } })).status()).toBe(200);
+      await expect.poll(() => db.prepare("SELECT 1 FROM approvals WHERE state='pending'").get()).toBeTruthy();
+    } else {
+      const launch = built.orchestrator.startTask.bind(built.orchestrator);
+      built.orchestrator.startTask = (...args) => {
+        if (args[1] === A) cool();
+        return launch(...args);
+      };
+    }
+    await pickRepository(shell, repo);
+    const message = "Summarise the parser module";
+    await goal.fill(message);
+    const sent = page.waitForResponse(r => r.url().endsWith("/start") && r.request().method() === "POST");
+    await shell.getByRole("button", { name: "Send", exact: true }).click();
+    const response = await sent;
+    expect(response.status()).toBe(holder ? 202 : 200);
+    const { taskId, assistantId } = await response.json();
+    expect(assistantId).toBe(A);
+    if (holder) {
+      cool();
+      await built.scheduler.grantPass();
+      await built.scheduler.cancel(holder);
+    } else {
+      await expect.poll(() => built.tasks.get(taskId)?.state).toMatch(/^WAITING_/);
+      await built.scheduler.tick();
+    }
+    await expect.poll(() => built.tasks.get(taskId)?.state).toBe("COMPLETED");
+    expect(tasksWith(message)).toHaveLength(1);
+    expect(db.prepare("SELECT assistant_id FROM execution_attempts WHERE task_id=? AND entered_at IS NOT NULL").pluck().all(taskId)).toEqual([B]);
+    expect(db.prepare("SELECT DISTINCT json_extract(policy, '$.approval.mode') FROM execution_requests WHERE task_id=?").pluck().all(taskId)).toEqual(["prompt-on-escalation"]);
+    await api.dispose();
+  });
+}
+
 test("Enter sends: one mission, started on the proposed route, with a route chip saying why", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
@@ -108,7 +190,7 @@ test("Enter sends: one mission, started on the proposed route, with a route chip
   await api.dispose();
 });
 
-test("an app picked in the + menu is named in the request, and a mission that would run without it starts nothing", async ({ context }) => {
+test("an app picked in the + menu is named in the request, and a mission that would run without it starts nothing", async ({ context }, info) => {
   const { page, shell, goal } = await composer(context);
   const writes = countWrites(page);
   // This plane has no Cockpit, so it can't attach the app: exactly the case that must not start.
@@ -124,8 +206,13 @@ test("an app picked in the + menu is named in the request, and a mission that wo
   await goal.fill("Plan a shelf");
   const asked = page.waitForRequest(r => r.url().endsWith("/api/tasks/preview"));
   await goal.press("Enter");
+  expect((await asked).postDataJSON().requiredAppId).toBe("diy");
   expect((await asked).postDataJSON().goal).toBe("Plan a shelf\n\nUse the DIY agent.");
   await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("alert")).toContainText("You asked for DIY");
+  const preview = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(preview.getByText(/Run it as one mission/)).toBeVisible();
+  await expect(preview.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+  await preview.screenshot({ path: info.outputPath("required-app.png") });
   expect(writes).toEqual({ create: 0, start: 0 });
 });
 
@@ -400,11 +487,11 @@ test("Metered API billing stops at a preview and starts nothing", async ({ conte
   await api.dispose();
 });
 
-test("A route that changed before the start stops at a preview and starts nothing", async ({ context }) => {
+for (const reason of ["route_changed", "composition_drift"]) test(`A route that changed before the start stops at a preview (${reason})`, async ({ context }) => {
   const { page, shell, goal } = await composer(context);
-  // The plane's 409 `route_changed` answer to a confirmed start whose route moved (API 2.14).
+  // Handle both the historical confirmation response and digest-only drift.
   await page.route("**/api/tasks/*/start", (route) => route.fulfill({
-    status: 409, json: { error: "the route changed since it was proposed; nothing started", reason: "route_changed" },
+    status: 409, json: { error: "the route changed since it was proposed; nothing started", reason },
   }));
   await pickRepository(shell, repo);
   await goal.fill("Tidy the CLI help text");

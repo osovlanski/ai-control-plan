@@ -79,6 +79,9 @@ export function parseJevScore(raw: unknown, levels: readonly string[], key: stri
     probabilities[level] = p;
     if (p >= probabilities[value]!) value = level;
   });
+  // Allow half a unit per level when rounded to three decimal places.
+  const mass = Object.values(probabilities).reduce((sum, p) => sum + p, 0);
+  if (Math.abs(mass - 1) > levels.length * 0.0005 + Number.EPSILON) throw new Error(`malformed judgement: ${key} probability mass`);
   // `confidence` feeds no threshold until §7.3 measures it (I-D5).
   return { kind: "score", value, probabilities, confidence: a.confidence };
 }

@@ -524,6 +524,7 @@ export interface TaskDetail {
   subtaskIds?: string[];
   /** Why a WAITING_INPUT task waits for its owner. */
   pause_kind?: string | null;
+  retryStart?: boolean;
   /** API 2.81: what the owner decided about finished results whose checks did not pass, oldest first. */
   resultDecisions?: ResultDecision[];
   /** API 2.81: how each thing the agent asked for was answered. */
@@ -560,6 +561,7 @@ export interface TaskDetail {
     /** M1: the immutable composition revision this run executed, or null (pre-M1 runs and route-only starts). */
     compositionRevisionId?: string | null;
     /** K7. `resolvedModelId: null` = the provider reported no model identity. */
+    routingDecisionId?: number | null;
     modelIdentity?: {
       requestedSelector: string | null;
       /** API 2.36: which rule chose the requested model. */
@@ -694,7 +696,7 @@ export interface OperatorPlanPart {
 export interface OperatorPlan {
   taskId: string;
   planDigest: string;
-  blockedBy: "parent_is_subtask" | "parent_started" | "already_split" | "not_splittable" | null;
+  blockedBy: "required_app" | "parent_is_subtask" | "parent_started" | "already_split" | "not_splittable" | null;
   subtaskIds: string[];
   /** Exactly the subtasks an approval creates. */
   parts: OperatorPlanPart[];
@@ -842,7 +844,7 @@ export interface MissionPreview {
 }
 
 /** The mission itself, as both a preview and a create take it. */
-export interface MissionRequest { goal: string; constraints?: string[]; repoPath?: string; profile?: string; runAs?: "agent"; overrides?: { assistantId?: string }; conversationId?: string }
+export interface MissionRequest { goal: string; requiredAppId?: string; constraints?: string[]; repoPath?: string; profile?: string; runAs?: "agent"; overrides?: { assistantId?: string }; conversationId?: string }
 
 export interface CompositionAttempt {
   id: string;
@@ -1056,7 +1058,7 @@ export const api = {
   compositionBudget: (id: string) => req<CompositionBudget>(`/api/tasks/${id}/composition/budget`),
   events: (id: string) => req<TaskEvent[]>(`/api/tasks/${id}/events`),
   routing: (id: string) =>
-    req<Array<{ chosen: string | null; at: string; explanation: RoutingExplanation }>>(
+    req<Array<{ id?: number; chosen: string | null; at: string; explanation: RoutingExplanation }>>(
       `/api/tasks/${id}/routing`,
     ),
   /** `answers` replies to an agent's question; `remember` allows the same action until this run ends. */

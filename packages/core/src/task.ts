@@ -141,6 +141,8 @@ export interface RoutingExplanation {
    * model that its size table names and nothing else decides the model. With a `selector`, an unpinned run requests it.
    */
   taskSize?: TaskSizeDecision;
+  /** Settings relevant to an automatic size/effort choice that may wait for a grant. */
+  sizePolicy?: { appliedJudge: boolean; sizeEnabled: boolean; applyEffort: boolean };
   /**
    * Whether the task is clear (`TASK_CLEAR_VERSION`, API 2.68): each signal with its rule. A shadow that no
    * choice reads, unless `models.clearTaskRule` is on: then `choice` is the model it asked for (API 2.70), for a task that is not clear only with a `basis` (API 2.86). Absent for a review, a fix round, the agent user's work and under cost routing.

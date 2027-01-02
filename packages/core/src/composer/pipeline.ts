@@ -111,6 +111,13 @@ export async function runComposer(inputs: ComposerInputs, ports: ComposerPorts, 
       ? stop({ status: "skipped", reason: "unsupported_harness" }, "context")
       : stop({ status: "failed", reason: rendered.reason }, "context");
   }
+  // Check the final pair after exclusions. An explicit request never overrides a hard filter.
+  const app = inputs.task.requiredAppId;
+  if (app && (!assets.skills.some(s => s.id === `installed.skill:${app}`) ||
+      !assets.mcpServers.some(s => s.id === `installed.${app}.server`) ||
+      !registry.assets.some(a => a.installed?.id === app && a.id === `installed.skill:${app}`))) {
+    return stop({ status: "failed", reason: "policy_unenforceable", detail: `Required app ${app} is unavailable on ${harness}` }, "assets");
+  }
   const { request, response } = rendered;
   stages.push(contextStage(plan, response, renders, harness, choice.modelId));
 

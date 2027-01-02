@@ -42,7 +42,7 @@ type Severity = "blocking" | "major" | "minor";
 
 interface RunRow {
   id: string; task_id: string; assistant_id: string; ended_at: string | null; started_at: string;
-  model: string | null; requested: string | null; effort: string | null; explanation: string | null; evaluation: string | null; verified: number;
+  source: string | null; model: string | null; requested: string | null; effort: string | null; explanation: string | null; evaluation: string | null; verified: number;
 }
 interface Mission {
   assistant: string; model: string; modelRequested: string; effort: string; size: string; clear: string; clearVersion: string;
@@ -86,7 +86,7 @@ export function knownCost(s: Pick<SessionSettlement, "tokens" | "cost"> | undefi
 export function readMissions(db: Db, config: ResolvedConfig): { missions: Mission[]; stillRunning: number } {
   // The decision a run was launched on, joined as the task page joins it.
   const runs = db.prepare(
-    `SELECT r.id, r.task_id, r.assistant_id, r.started_at, r.ended_at, r.model_resolved AS model, r.model_requested AS requested,
+    `SELECT r.id, r.task_id, r.assistant_id, r.started_at, r.ended_at, r.model_resolved AS model, r.model_requested AS requested, r.model_requested_source AS source,
             r.effort_reported AS effort, rd.explanation,
             (SELECT v.evaluation FROM verification_runs v WHERE v.session_id = r.id AND v.state = 'completed' ORDER BY v.rowid DESC LIMIT 1) AS evaluation,
             EXISTS (SELECT 1 FROM verification_runs v WHERE v.session_id = r.id) AS verified
@@ -128,7 +128,9 @@ export function readMissions(db: Db, config: ResolvedConfig): { missions: Missio
       size: taskSize?.size ?? UNKNOWN, clear: taskClear ? (taskClear.clear ? "clear" : "not-clear") : UNKNOWN, clearVersion: taskClear?.version ?? UNKNOWN,
       firstCheck: firstCheckOf(first),
       // A fix round is a task of its own, so it shows here and not among this mission's runs.
-      movedUp: [...new Set(explained.slice(1).flatMap((e) => (e?.taskSize?.rule === "checks-failed" || e?.taskSize?.rule === "context-full" ? [e.taskSize.rule as string] : []))),
+      movedUp: [...new Set(explained.slice(1).flatMap((e, i) =>
+        all[i + 1]?.source === "task-clear" && e?.taskClear?.choice?.step === "after-failed-checks" ? ["clear-verification-failed"] :
+        (e?.taskSize?.rule === "checks-failed" || e?.taskSize?.rule === "context-full" ? [e.taskSize.rule as string] : []))),
         ...(fixed.get(taskId) ? ["review-asked"] : [])],
       reviews: reports.length, findings,
       tokens: wholeSum(spent.map((s) => (s && (s.tokens > 0 || s.recordCount > 0) ? s.tokens : null))),
@@ -144,6 +146,60 @@ export function readMissions(db: Db, config: ResolvedConfig): { missions: Missio
 function measured(values: Array<number | null>) {
   const known = values.filter((v): v is number => v !== null);
   return { median: median(known) ?? UNKNOWN, missionsUnknown: values.length - known.length };
+}
+
+/**
+ * Separate from the plane-only task cohorts. Walk ownership, never the conversation
+ * (a follow-up may be unrelated). A root state alone cannot prove acceptance.
+ */
+export function rootUsage(db: Db, config: ResolvedConfig) {
+  const rows = db.prepare(`WITH RECURSIVE
+    edges(child, parent, kind) AS (
+      SELECT review_task_id, target_task_id, 'review' FROM task_reviews
+      UNION ALL SELECT f.fix_task_id, r.target_task_id, 'review-fix' FROM task_review_fixes f JOIN task_reviews r ON r.id = f.review_id
+      UNION ALL SELECT fix_task_id, task_id, 'ci-fix' FROM mission_follow_fixes
+    ),
+    family(root, id, kind) AS (
+      SELECT id, id, 'work' FROM tasks WHERE id NOT IN (SELECT child FROM edges WHERE child IS NOT NULL)
+      UNION SELECT family.root, edges.child, edges.kind FROM family JOIN edges ON edges.parent = family.id
+    )
+    SELECT f.root, f.kind, r.id, r.model_resolved AS model, r.model_requested_source AS source,
+      json_extract(rd.explanation, '$.taskClear.choice.step') AS step, r.started_at, r.ended_at,
+      root.state, mf.state AS followState, t.run_as AS lane
+    FROM family f JOIN runs r ON r.task_id = f.id JOIN tasks t ON t.id = f.id JOIN tasks root ON root.id = f.root
+    LEFT JOIN mission_follows mf ON mf.task_id = f.root
+    LEFT JOIN execution_requests req ON req.id = r.execution_request_id
+    LEFT JOIN execution_attempts ea ON ea.session_id = r.id
+    LEFT JOIN dispatches d ON d.dispatch_id = r.dispatch_id
+    LEFT JOIN routing_decisions rd ON rd.id = COALESCE(NULLIF(CAST(req.routing_decision_ref AS INTEGER), 0), ea.routing_decision_id, d.routing_decision_id)
+      AND rd.task_id = r.task_id AND rd.chosen_assistant_id = r.assistant_id
+    ORDER BY r.started_at, r.rowid`).all() as Array<Pick<RunRow, "id" | "model" | "source" | "started_at" | "ended_at"> &
+      { root: string; kind: string; state: string; followState: string | null; lane: string | null; step: string | null }>;
+  const spent = new Map(new TaskAccounting({ db, config, registry: new Registry(db, config) })
+    .settleRunIds(rows.map(r => r.id)).map(s => [s.runId, s]));
+  const groups = new Map<string, typeof rows>();
+  for (const run of rows) {
+    const group = groups.get(run.root) ?? [];
+    group.push(run);
+    groups.set(run.root, group);
+  }
+  return [...groups].map(([root, runs]) => {
+    const first = runs[0]!;
+    const complete = runs.every(r => r.ended_at !== null);
+    const costs = runs.map(r => knownCost(spent.get(r.id), r.model));
+    const tokens = (side: "input" | "output") => complete ? wholeSum(runs.map(r => {
+      const s = spent.get(r.id);
+      return s && (s.tokens > 0 || s.recordCount > 0) ? s.split[side] : null;
+    })) : null;
+    const elapsed = Math.max(...runs.map(r => Date.parse(r.ended_at ?? ""))) - Date.parse(first.started_at);
+    return {
+      root, state: first.state, followState: first.followState, runs: runs.length, byRole: tally(runs.map(r => r.kind)),
+      agentRuns: runs.filter(r => r.lane === "agent").length,
+      clearMoves: runs.filter(r => r.source === "task-clear" && r.step === "after-failed-checks").length,
+      inputTokens: tokens("input"), outputTokens: tokens("output"), costUsd: complete ? wholeSum(costs.map(c => c?.usd ?? null)) : null,
+      costMethods: tally(costs.map(c => c?.method ?? UNKNOWN)), elapsedRunSpanMs: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null,
+    };
+  });
 }
 
 export function buildModelResultsReport(db: Db, config: ResolvedConfig) {
@@ -168,6 +224,9 @@ export function buildModelResultsReport(db: Db, config: ResolvedConfig) {
     };
   }).sort((a, b) => a.assistant.localeCompare(b.assistant) || b.missions - a.missions || a.model.localeCompare(b.model));
   return {
+    scope: "Single plane tasks excluding reviews and review fixes. CI fixes count separately.",
+    rootScope: "Recorded runs on both lanes, grouped with reviews and repairs. Null totals are incomplete. Acceptance is not inferred.",
+    roots: rootUsage(db, config),
     missions: missions.length, stillRunning, clearVersions: tally(missions.map((m) => m.clearVersion)), rows,
     savingOnClearMissions: savings(db, config, missions),
     clearTrial: trial(db, config),

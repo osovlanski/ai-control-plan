@@ -78,13 +78,15 @@ export function modelWhy(assistantId: string, selection: ModelReadout | undefine
   }
 }
 
-type Run = Pick<TaskDetail["runs"][number], "assistant_id" | "started_at" | "modelIdentity">;
+type Run = Pick<TaskDetail["runs"][number], "assistant_id" | "started_at" | "modelIdentity" | "routingDecisionId">;
 
-/** Why a run asked for its model: its own recorded source, with the last decision that sent it to this agent before it started. */
-export function runModelWhy(run: Run | undefined, routing: ReadonlyArray<{ chosen: string | null; at: string; explanation: RoutingExplanation }>, observed = "Unknown"): ModelWhy | null {
+/** Why a run asked for its model: its own recorded source, with its bound decision. Older planes only recorded timestamps. */
+export function runModelWhy(run: Run | undefined, routing: ReadonlyArray<{ id?: number; chosen: string | null; at: string; explanation: RoutingExplanation }>, observed = "Unknown"): ModelWhy | null {
   const identity = run?.modelIdentity;
   if (!run || !identity?.requestedSource) return null;
-  const decision = routing.filter(r => r.chosen === run.assistant_id && Date.parse(r.at) <= Date.parse(run.started_at)).at(-1);
+  const decision = run.routingDecisionId !== undefined
+    ? routing.find(r => r.id === run.routingDecisionId && r.chosen === run.assistant_id)
+    : routing.filter(r => r.chosen === run.assistant_id && Date.parse(r.at) <= Date.parse(run.started_at)).at(-1);
   return modelWhy(run.assistant_id, { selector: identity.requestedSelector, source: identity.requestedSource, shadowSuggestion: identity.shadowSuggestion }, decision?.explanation,
     modelIdentityView(identity, observed).servedKnown);
 }

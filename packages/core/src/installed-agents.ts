@@ -40,6 +40,11 @@ export function reviewedAgentForAsset(assetId: string): ReviewedAgent | undefine
   return releases.find(agent => assetId === "installed.skill:" + agent.id || assetId === "installed." + agent.id + ".server");
 }
 
+/** Only these calls can run without an MCP approval relay. Never infer permission from a package manifest. */
+export function codexCallableTools(release: ReviewedAgent | undefined, readOnly: boolean): readonly string[] {
+  return [...release?.readTools ?? [], ...(readOnly ? [] : release?.unattendedWriteTools ?? [])];
+}
+
 export function installedSkillPath(agent: ReviewedAgent): string {
   return ".claude/skills/" + agent.id + "/SKILL.md";
 }

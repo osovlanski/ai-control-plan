@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { AdmissionBlocked } from "./task-admission.js";
-import { assetSurfaceProblem, reviewedAgentForAsset, type Harness, type RegistryAsset, type Schedule, type ScheduleInput } from "@agent-plane/core";
+import { codexCallableTools, assetSurfaceProblem, reviewedAgentForAsset, type Harness, type RegistryAsset, type Schedule, type ScheduleInput } from "@agent-plane/core";
 
 interface Manifest {
   id: string;
@@ -65,7 +65,7 @@ export function installedAppCards(assets: readonly RegistryAsset[], allowlist: r
       pinned: [skill, server].every(asset => allowlist.some(pin => pin.id === asset.id && pin.digest === asset.digest)),
       runtimes: harnesses.filter(harness => !assetSurfaceProblem(skill, harness) && !assetSurfaceProblem(server, harness) &&
         (harness !== "codex" || (reviewedAgentForAsset(skillId)?.packageDigest === packageDigest &&
-          !needsApproval(manifest) && !Object.keys(server.mcp?.env ?? {}).length))),
+          codexCallableTools(reviewedAgentForAsset(skillId), false).length > 0 && !needsApproval(manifest) && !Object.keys(server.mcp?.env ?? {}).length))),
       toolCount: tools.length,
       effects: effectsOf(manifest),
     };

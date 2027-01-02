@@ -206,9 +206,10 @@ test("reference screenshots: active workspace, quota wait, laptop, mobile", asyn
   await expect(page.getByRole("region", { name: "Needs you" })).toBeVisible();
   await page.getByRole("textbox", { name: "What should Agentic OS do?" }).fill("Audit the retry policy for idempotency");
   await page.getByRole("button", { name: "Preview routing" }).click();
-  await expect(page.getByRole("region", { name: "Routing recommendation" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Routing recommendation" }).getByRole("heading", { level: 2 })).toBeVisible();
-  // A preview creates nothing.
+  const routePreview = page.getByRole("region", { name: "Routing recommendation" });
+  await expect(routePreview.getByRole("heading", { name: "No agent can take this yet" })).toBeVisible();
+  await expect(routePreview.getByRole("button", { name: /^Run / })).toHaveCount(0);
+  // A preview is read-only. There is no stored mission to fetch until Run.
   expect(built.tasks.list().some(t => t.goal === "Audit the retry policy for idempotency")).toBe(false);
   await shot("7-inline-preview", page);
 

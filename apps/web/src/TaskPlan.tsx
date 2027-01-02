@@ -245,6 +245,9 @@ export function TaskPlan({ taskId, refreshKey = "", onSplit, draft }: { taskId: 
       note={`Nothing starts now. When the work is done, another vendor's agent reviews it and the first agent fixes what it finds, up to ${team.loop.maxRounds} reviews. It uses both agents' quota and merges nothing.`} />}
     </div></div>
   </section>;
+  if (plan.blockedBy === "required_app") return <p role="status" className="fine-print">
+    This mission needs the selected app. Run it as one mission so the app stays attached.
+  </p>;
   if (plan.blockedBy) return notice ? <p role="status" className="fine-print">{notice}</p> : null;
   const review = plan.review ?? (proposesLoop(team) ? { goal: `Suggested because ${team!.because.map(b => BECAUSE[b]).join(" and ")}`, after: plan.parts.map(p => p.id), ...team!.review } : null);
   const looped = proposesLoop(team) && !declined;

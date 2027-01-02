@@ -9,7 +9,7 @@
 import type { MissionPreview } from "./api.js";
 
 export type SendDecision =
-  | { kind: "start"; confirm: { assistantId: string; compositionDigest: string } }
+  | { kind: "start"; compositionDigest: string }
   | { kind: "preview"; reason: string };
 
 type Previewed = Pick<MissionPreview, "explanation" | "composition" | "estimate">;
@@ -33,7 +33,7 @@ export function sendDecision({ explanation, composition, estimate }: Previewed):
   if (billing !== "subscription" && billing !== "none") {
     return { kind: "preview", reason: `${agent}'s billing is unknown, so nothing started. Review the route, then run it yourself.` };
   }
-  return { kind: "start", confirm: { assistantId: agent, compositionDigest: composition.compositionDigest } };
+  return { kind: "start", compositionDigest: composition.compositionDigest };
 }
 
 /** One logical Send: the create key, and the start key derived from it, both kept until the request settles. */

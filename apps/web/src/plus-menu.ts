@@ -40,7 +40,8 @@ export const withApp = (goal: string, app: AskedApp | null): string => app ? `${
 
 /** A mission that would run without the app it was asked to use stops at the preview. Never a silent run without it. */
 export function appDecision(app: AskedApp | null, composition: Pick<DraftComposition, "specDraft"> | null, explanation: Pick<RoutingExplanation, "chosen">): SendDecision | undefined {
-  if (!app || composition?.specDraft?.assets.skills.some(skill => skill.id === `installed.skill:${app.id}`)) return undefined;
+  if (!app || (composition?.specDraft?.assets.skills.some(skill => skill.id === `installed.skill:${app.id}`) &&
+    composition.specDraft.assets.mcp_servers.some(server => server.id === `installed.${app.id}.server`))) return undefined;
   return { kind: "preview", reason: `You asked for ${appLabel(app)}, and ${explanation.chosen ? `on ${agentName(explanation.chosen)} this mission` : "this mission"} would run without it, so nothing started. Choose another agent or remove the app in the + menu.` };
 }
 

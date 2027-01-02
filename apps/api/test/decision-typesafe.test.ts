@@ -137,6 +137,8 @@ describe("TypeSafeDecisionProvider — every failure degrades to prompt and name
     ["a noul out of range", { ...CLEAR, destructive: noul(1.4) }],
     ["the wrong answer type", { ...CLEAR, outside_repo: { type: "choice", choice: "no" } }],
     ["a legend out of order", { ...CLEAR, risk: { ...LOW_RISK, legend: { ...LEGEND, "0": "low", "1": "none" } } }],
+    ["zero probability mass", { ...CLEAR, risk: { ...LOW_RISK, probabilities: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0 } } }],
+    ["excess probability mass", { ...CLEAR, risk: { ...LOW_RISK, probabilities: { 0: 1, 1: 1, 2: 0, 3: 0, 4: 0 } } }],
     ["a missing level probability", { ...CLEAR, risk: { ...LOW_RISK, probabilities: { "0": 0.5, "1": 0.5 } } }],
   ] as const) {
     it(`malformed answer (${name}) is never read as a low-risk one`, async () => {
