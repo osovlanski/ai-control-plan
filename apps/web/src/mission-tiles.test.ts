@@ -73,6 +73,16 @@ describe("the Checks tile", () => {
     expect(read(true, "skipped")).toEqual({ big: "None", sub: "There was nothing to check" });
     expect(checksTile(null, undefined).sub).toBe("Agentic OS ran none");
   });
+  it("shows only the current session's queue state until its turn starts or it settles", () => {
+    const summary = { sessionId: "r1", runState: "claimed", passed: null, checks: {} } as never;
+    const events = [event(3, 0, "phase", { note: "checks_waiting" }), event(4, 1, "phase", { note: "checks_running" }, "r2")];
+    expect(checksTile(null, summary, events).big).toBe("Waiting for a turn");
+    events.push(event(5, 2, "phase", { note: "checks_running" }));
+    expect(checksTile(null, summary, events.reverse()).big).toBe("Checking");
+    expect(checksTile({ passed: false, checks: [{ name: "test", required: true, passed: false, status: "blocked",
+      summary: "The package install timed out" }] }, summary, events).sub).toBe("The package install timed out");
+  });
+
   it("falls back to the plane's summary when no event carries the checks", () => {
     const summary = (over: object) => ({ sessionId: "es_1", verificationRunId: "vr_1", runState: "completed", passed: false,
       checks: { passed: 0, failed: 0, skipped: 0, blocked: 2 }, ...over }) as never;

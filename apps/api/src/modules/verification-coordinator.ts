@@ -18,6 +18,7 @@ import {
   projectDependenciesMissing,
   snapshotProjectVerification,
 } from "./project-verification.js";
+import { CheckInstall, installRefusal, type InstallOptions } from "./install-for-checks.js";
 import type { NativeTestDependency } from "../config.js";
 import type { WorkspaceAuthority } from "./harness/workspace-authority.js";
 import {
@@ -32,6 +33,8 @@ export const PROJECT_CHECK_WAIT_MS = 2 * 60 * 60 * 1000;
  * microtask between waking the waiter and starting its first command. */
 export class ProjectCheckQueue {
   private readonly turns = new Set<() => void>();
+
+  get busy(): boolean { return this.turns.size > 0; }
 
   acquire(signal: AbortSignal): Promise<() => void> {
     return new Promise(resolve => {
@@ -55,6 +58,7 @@ export interface PreparedVerification {
   verificationRunId: string;
   checks: Array<VerificationSpec & { checkId: string }>;
   preflightFailure?: VerificationCheckResult;
+  install?: { turn: CheckInstall; checkpointId: string; gitRef: string };
   /** Results the coordinator settled without running: skipped or blocked project checks. */
   outcomes?: VerificationCheckResult[];
 }
@@ -93,7 +97,7 @@ export interface VerificationCoordinatorCheckpoints {
     reason: "pre_verification",
     sessionTarget?: { worktreePath: string; baseRef: string },
   ): Promise<{
-    changedFiles: string[];
+    changedFiles: string[]; id?: string; gitRef?: string | null;
   }>;
 }
 
@@ -122,6 +126,7 @@ export class VerificationCoordinator implements VerificationCoordinatorPort {
     private readonly authority: WorkspaceAuthority,
     private readonly unchanged: WorktreeUnchangedProbe = gitWorktreeUnchanged,
     private readonly nativeTests: readonly NativeTestDependency[] = [],
+    private readonly installation?: InstallOptions & { eligible: (request: ExecutionRequest, sessionId: string) => boolean },
   ) {}
 
   private readonly priorBlock = new WeakMap<ExecutionRequest, string>();
@@ -154,6 +159,7 @@ export class VerificationCoordinator implements VerificationCoordinatorPort {
     });
 
     let effective = initial;
+    let install: PreparedVerification["install"];
     let preflightFailure: VerificationCheckResult | undefined;
     try {
       const checkpoint = await this.checkpoints.create(
@@ -185,8 +191,27 @@ export class VerificationCoordinator implements VerificationCoordinatorPort {
           revised = settleProjectChecks(revised, SKIPPED_UNCHANGED, UNCHANGED_REASON);
         } else {
           const missing = projectDependenciesMissing(this.authority, target.worktreePath);
-          if (missing) revised = settleProjectChecks(revised, BLOCKED_DEPENDENCIES, `blocked: ${missing}`);
-          else if (this.priorBlock.has(request)) {
+          if (missing) {
+            let reason = missing;
+            if (this.installation && request.runSpec.isolation !== "review" && !request.runSpec.runAs &&
+                request.policy.approval.mode !== "read-only" && request.runSpec.permissionPolicy.mode !== "read-only" &&
+                this.installation.eligible(request, sessionId)) {
+              if (!checkpoint.gitRef || !checkpoint.id) reason = "The work could not be saved before installing packages";
+              else if (!capabilities.some(c => c.command?.startsWith("pnpm run "))) reason = "Automatic installation supports only pnpm";
+              else {
+                const refused = await installRefusal(target);
+                if (refused) reason = refused;
+                else {
+                  const options = this.installation;
+                  install = {
+                    turn: new CheckInstall(this.authority, options, () => options.eligible(request, sessionId)),
+                    checkpointId: checkpoint.id, gitRef: checkpoint.gitRef,
+                  };
+                }
+              }
+            }
+            if (!install) revised = settleProjectChecks(revised, BLOCKED_DEPENDENCIES, `blocked: ${reason}`);
+          } else if (this.priorBlock.has(request)) {
             const pin = this.nativeTests.find((entry) => entry.repoPath === target.repoPath);
             const block = pin && nativeTestBlock(this.authority, target, pin);
             const test = capabilities.find((c) => c.checkId === "project:test");
@@ -248,6 +273,7 @@ export class VerificationCoordinator implements VerificationCoordinatorPort {
       verificationRunId: runId,
       checks: effective.checks,
       ...(preflightFailure ? { preflightFailure } : {}),
+      ...(install && !preflightFailure ? { install } : {}),
       ...(outcomes.length > 0 ? { outcomes } : {}),
     };
   }

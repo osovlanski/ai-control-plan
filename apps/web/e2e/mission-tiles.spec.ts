@@ -3,7 +3,7 @@
  * in-process Control Plane and a fake assistant whose steps take a known time: no quota spend.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -21,7 +21,7 @@ test.beforeEach(async () => {
   for (const a of [["init", "-q"], ["add", "."], ["commit", "-q", "-m", "init"]]) execFileSync("git", ["-C", repo, ...a], { env });
   h = await boot(4344, "mission-tiles", { [CLAUDE]: { provider: "fake" } }, undefined, c => {
     c.repoAllowlist = [repo];
-    c.policy.approvalMode = "auto-approve";
+    c.policy.approvalMode = test.info().title.startsWith("Checks distinguish") ? "prompt-on-escalation" : "auto-approve";
     c.execution = { harnessModes: { single: true } };
   });
 });
@@ -104,4 +104,45 @@ test("a waiting mission can be handed over only when the plane says that this wa
   await open();
   await expect(button).toBeEnabled();
   await api.dispose();
+});
+
+test("Checks distinguish waiting for a turn from checking on the mission page", async ({ context }, info) => {
+  const api = await h.privileged();
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ packageManager: "npm@10", scripts: { test: "node hold.cjs" } }));
+  writeFileSync(join(repo, "hold.cjs"), `
+    const fs = require("node:fs");
+    const base = ${JSON.stringify(root)} + "/" + fs.readFileSync("name", "utf8");
+    fs.writeFileSync(base, "checking");
+    const timer = setInterval(() => { if (fs.existsSync(base + ".done")) clearInterval(timer); }, 30);
+  `);
+  execFileSync("git", ["-C", repo, "add", "."]);
+  execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "check"]);
+  const begin = async (name: string) => {
+    const id = (await (await api.post("/api/tasks", { data: { goal: "Update the label " + name + " [FAKE:APPROVAL]", repoPath: repo } })).json()).taskId;
+    const { runId } = await (await api.post(`/api/tasks/${id}/start`, { data: { assistantId: CLAUDE } })).json();
+    const approval = () => h.db.prepare("SELECT json_extract(payload,'$.requestId') FROM events WHERE run_id=? AND type='approval.requested'").pluck().get(runId);
+    await expect.poll(approval).toBeTruthy();
+    writeFileSync(join(h.built.tasks.get(id)!.worktree_path!, "name"), name);
+    await h.built.orchestrator.respondApproval(id, String(approval()), true);
+    return id;
+  };
+  try {
+    const first = await begin("one");
+    await expect.poll(() => existsSync(join(root, "one"))).toBe(true);
+    const second = await begin("two");
+    const page = await h.openApp(context);
+    await page.goto(`${h.origin}/#/missions/${second}`);
+    const tiles = page.getByRole("group", { name: "Mission details" });
+    const checks = tiles.getByRole("button", { name: /^Checks/ });
+    await expect(checks).toContainText("Waiting for a turn", { timeout: 15_000 });
+    await tiles.screenshot({ path: info.outputPath("checks-waiting.png") });
+    writeFileSync(join(root, "one.done"), "");
+    await h.waitForState(first, "COMPLETED");
+    await expect(checks).toContainText("Checking", { timeout: 15_000 });
+    await expect(checks).not.toContainText("Waiting for a turn");
+    writeFileSync(join(root, "two.done"), "");
+    await h.waitForState(second, "COMPLETED");
+  } finally {
+    for (const name of ["one", "two"]) writeFileSync(join(root, name + ".done"), "");
+  }
 });

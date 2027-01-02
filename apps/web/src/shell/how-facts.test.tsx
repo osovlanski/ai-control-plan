@@ -67,6 +67,14 @@ describe("the lines", () => {
     expect(row).toMatchObject({ id: "checks", big: "2 checks failed", tone: "bad" });
     expect(row.checks!.map(c => [c.name, c.label, c.detail])).toEqual([["tests", "failed", "tests said so"], ["docs", "failed, not required", "docs said so"], ["e2e", "blocked", "e2e said so"]]);
   });
+  it("shows the queue and explains skipped restricted-user checks without claiming a pass", () => {
+    const queued = howRows({ detail: { runs: [run("personal-codex")], verification: { sessionId: "r1", runState: "claimed" } as never },
+      events: [event(1, "phase", { note: "checks_waiting" })], verification: null, finished: false });
+    expect(queued[1]).toMatchObject({ big: "Waiting for a turn" });
+    expect(rows({}, { passed: true, checks: [{ name: "tests", passed: false, required: false, status: "skipped",
+      summary: "skipped (repository commands never run as the plane user for an agent task; acceptance runs them isolated)" }] })[1])
+      .toMatchObject({ big: "Checks weren’t run", sub: "This mission ran as the restricted user" });
+  });
   it("draws the same lines for every agent", () => {
     const shape = (id: string, name: string) => renderToStaticMarkup(<HowItGotHere detailsHref="#/missions/m" onClose={() => {}} failure={null} rows={rows()}
       agents={[{ id, name, model: { text: "A model" }, why: "Chosen for a normal task.", chosen: `You chose ${name}.` }]} />).replaceAll(name, "Agent");

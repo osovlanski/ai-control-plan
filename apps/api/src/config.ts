@@ -328,6 +328,8 @@ export interface WorkspaceConfig {
   sessionInput?: { enabled?: boolean };
   /** Execution-Harness cutover switches (execution-harness.md §5/§10). */
   execution?: {
+    /** Opt in to frozen pnpm installs for project checks in changed mission worktrees. */
+    installForChecks?: boolean;
     /**
      * Per-mode Execution-Harness routing. `single` is the only key with Harness
      * parity today; `compare` / `race` / `parallel` land in vNext increment 6
@@ -690,6 +692,7 @@ export function worktreesRoot(config: Pick<ResolvedConfig, "dir" | "execution">,
 
 /** The resolved execution block — always canonical `harnessModes`, never the deprecated key. */
 export interface ResolvedExecutionConfig {
+  installForChecks?: boolean;
   harnessModes: { single: boolean };
   maxConcurrentProviderStarts?: number;
   providerProfile?: { plugins: string[]; mcpServers: Record<string, Record<string, unknown>> };
@@ -819,7 +822,7 @@ const PERSONAL_DEFAULTS: Omit<WorkspaceConfig, "workspace"> = {
   },
   scheduler: { enabled: true, maxAutoWakes: 3, quotaProbe: false, resources: pools() },
   sync: { dailyHour: 7 },
-  execution: { harnessModes: { single: false } },
+  execution: { harnessModes: { single: false }, installForChecks: false },
   // K13 ships in shadow. Turning this on is an explicit operator act that still
   // has to satisfy every activation gate.
   models: { selection: { enabled: false } },
@@ -1170,7 +1173,10 @@ function resolveExecution(
     if (!single) throw new Error(`${configPath}: execution.agentUser needs execution.harnessModes.single: only the Harness path launches as the agent user`);
   }
 
+  const install = fileExecution?.installForChecks;
+  if (install !== undefined && typeof install !== "boolean") throw new Error(`${configPath}: execution.installForChecks must be a boolean`);
   return {
+    installForChecks: install ?? false,
     harnessModes: { single },
     ...(cap !== undefined ? { maxConcurrentProviderStarts: cap } : {}),
     ...(providerProfile ? { providerProfile } : {}),

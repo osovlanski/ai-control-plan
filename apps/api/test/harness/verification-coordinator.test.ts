@@ -79,6 +79,21 @@ beforeEach(() => {
 
 afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
 
+it.each(["review", "agent", "read-only"])("never requests package preparation for %s", async lane => {
+  writeFileSync(join(worktree, "pnpm-lock.yaml"), "lock");
+  const req = projectRequest();
+  if (lane === "review") req.runSpec.isolation = "review";
+  if (lane === "agent") req.policy.runAs = "agent";
+  if (lane === "read-only") req.policy.approval = { mode: "read-only" };
+  const eligible = vi.fn(() => true);
+  const subject = new VerificationCoordinator(new VerificationStore(db),
+    { create: async () => ({ changedFiles: ["src/app.ts"], id: "saved", gitRef: "abc" }) },
+    new WorkspaceAuthority({ repoAllowlist: [dir], worktreeRoot: dir }), undefined, [], { dir, eligible });
+  const prepared = await subject.prepare(createSession(req), req);
+  expect(prepared.install).toBeUndefined();
+  expect(eligible).not.toHaveBeenCalled();
+});
+
 describe("native test readiness", () => {
   const binary = "node_modules/pkg/addon.node";
   const setup = () => {

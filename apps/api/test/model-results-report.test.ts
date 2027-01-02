@@ -123,6 +123,39 @@ describe("a bug described earlier in the conversation", () => {
 
 describe("whether the project's checks can run", () => {
   const checksRule = async () => (await explained(task(CLEAR))).taskClear.signals.checks;
+  it("looks past time-only runs but preserves real blockers and the first successful proof", async () => {
+    await boot({ configure: c => {
+      c.execution.harnessModes.single = true;
+      c.models.clearTaskRule = "with-checks";
+      c.models.selection.applyEffort = true;
+    } });
+    writeFileSync(join(rig!.repo, "package-lock.json"), "{}");
+    commit("lock");
+    const older = task(VAGUE);
+    await run(older);
+    const result = (name: string, status: string, summary = "") => ({ ...check(status), checkId: "project:" + name, summary });
+    const expired = result("test", "blocked", "ran out of time after 60 minutes");
+    const waiting = result("test", "blocked", "other checks were still running");
+    const good = result("typecheck", "passed");
+    settle(older, [expired]);
+    expect(await checksRule()).toMatchObject({ rule: "checks-not-proven-to-run" });
+    settle(older, [result("test", "blocked", "dependencies not installed")]);
+    expect(await checksRule()).toMatchObject({ rule: "checks-blocked-last-time" });
+    const latest = task(VAGUE);
+    await run(latest);
+    settle(latest, [waiting]);
+    expect(await checksRule()).toMatchObject({ rule: "checks-blocked-last-time" });
+    settle(older, [good]);
+    for (const checks of [[waiting], [expired], [good, expired], [result("typecheck", "failed"), expired]]) {
+      settle(latest, checks);
+      expect(await checksRule()).toMatchObject({ ok: true });
+      expect((await explained(task(CLEAR))).modelSelection.selector).toBe("sonnet");
+    }
+    for (const reason of ["The package install timed out", "The frozen pnpm install failed", "unknown", ""]) {
+      settle(latest, [good, result("test", "blocked", reason)]);
+      expect(await checksRule()).toMatchObject({ rule: "checks-blocked-last-time" });
+    }
+  });
   it("wants proof when a new worktree would lack the dependencies, and reads the last run for it", async () => {
     await boot();
     writeFileSync(join(rig!.repo, "package-lock.json"), "{}");
