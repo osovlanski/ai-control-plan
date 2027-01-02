@@ -98,6 +98,15 @@ export class WorkspaceAuthority {
     return new WorkspaceAuthority(this.opts, { home, incarnation, onSpawn });
   }
 
+  /** Both sides of a frozen install must still match the saved checkpoint. */
+  async cleanAt(path: string, commit: string, signal: AbortSignal): Promise<boolean> {
+    if (!this.ordinaryWorktree(path)) return false;
+    const read = async (...args: string[]) => (await promisify(execFile)("git",
+      ["-c", "core.fsmonitor=false", "-C", path, ...args],
+      { env: this.reducedEnv(), signal, timeout: 15_000 })).stdout.trim();
+    return await read("rev-parse", "HEAD") === commit && await read("status", "--porcelain", "--untracked-files=all") === "";
+  }
+
   /** Resolve the operator's store outside any mission, before switching HOME. */
   async pnpmStore(signal: AbortSignal): Promise<string> {
     const home = homedir();

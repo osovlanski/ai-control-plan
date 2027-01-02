@@ -1,7 +1,5 @@
-import { execFile } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { redactText } from "@agent-plane/core";
 import { checkInstall } from "./harness/install-rule.js";
 import { processAlive } from "./harness/provider-processes.js";
@@ -24,12 +22,6 @@ export async function installRefusal(target: InstallTarget): Promise<string | un
 
 function refusal(reason: string): string {
   return `Installing packages needs your approval. ${redactText(reason).slice(0, 500)}`;
-}
-
-const git = promisify(execFile);
-async function cleanAt(path: string, commit: string, signal: AbortSignal): Promise<boolean> {
-  const read = async (...args: string[]) => (await git("git", ["-C", path, ...args], { signal, timeout: 15_000 })).stdout.trim();
-  return await read("rev-parse", "HEAD") === commit && await read("status", "--porcelain", "--untracked-files=all") === "";
 }
 
 // checkInstall proved there was no node_modules anywhere. Do not follow links,
@@ -81,7 +73,7 @@ export class CheckInstall {
     const space = statfsSync(path);
     if (space.bavail * space.bsize < 2 * 1024 ** 3) return "Installing packages needs at least 2 GB of free space";
     const store = await this.authority.pnpmStore(signal);
-    if (!await cleanAt(path, saved, signal)) return "The worktree changed after the work was saved";
+    if (!await this.authority.cleanAt(path, saved, signal)) return "The worktree changed after the work was saved";
     const verdict = await checkInstall(path, repoPath);
     if (!verdict.approve) return refusal(verdict.reason);
     signal.throwIfAborted();
@@ -107,7 +99,7 @@ export class CheckInstall {
       const result = await scoped.runCommand({ command: INSTALL_COMMAND, worktreePath: path, installStore: store, timeoutMs, signal });
       if (result.timedOut) return INSTALL_TIMEOUT;
       if (result.exitCode !== 0) return "The frozen pnpm install failed";
-      if (!await cleanAt(path, saved, signal)) return "The install changed the worktree. Checks were blocked";
+      if (!await this.authority.cleanAt(path, saved, signal)) return "The install changed the worktree. Checks were blocked";
       ok = true;
       return scoped;
     } finally {
