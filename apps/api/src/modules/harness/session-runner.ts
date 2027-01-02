@@ -77,6 +77,9 @@ import {
   type VerificationRunResult,
 } from "./verification-providers.js";
 import {
+  isProjectCheck,
+  PROJECT_CHECK_WAIT_MS,
+  ProjectCheckQueue,
   preflightEvaluation,
   type PreparedVerification,
   type VerificationCoordinatorPort,
@@ -288,6 +291,7 @@ export class SessionRunner {
   private readonly endedGrace: number;
 
   readonly starts: StartSlots;
+  readonly projectChecks = new ProjectCheckQueue();
 
   constructor(private deps: RunnerDeps) {
     this.starts = new StartSlots(deps.maxConcurrentProviderStarts ?? Infinity);
@@ -1179,7 +1183,16 @@ class RunContext {
     checkpoint: ExecutionResult["checkpoint"] = { attempted: false, committed: false },
     completedVerification?: VerificationRunResult,
   ): Promise<ExecutionResult> {
-    const verificationRun = completedVerification ?? interruptedVerification(kind, this.endedChecks);
+    // With a separate checks budget the agent finished in time. Even if preparation
+    // or the completion checkpoint ran out of time, preserve that result for the plane.
+    const checksExpired = kind === "deadline" && this.ownChecksMs() !== undefined;
+    if (checksExpired && from === "RUNNING") {
+      this.transition("RUNNING", "VERIFYING");
+      from = "VERIFYING";
+    }
+    const verificationRun = completedVerification ?? (checksExpired
+      ? this.blockedChecks(this.request.verification, this.checksTimeoutReason())
+      : interruptedVerification(kind, this.endedChecks));
     // requestCancel is deliberately an out-of-band durable write and bumps the
     // session version so the active owner wakes up. Rebase before recording the
     // terminal verification evidence under our still-live lease.
@@ -1197,6 +1210,9 @@ class RunContext {
       }]);
     }
     this.version = this.d.store.get(this.sessionId)!.version;
+    if (checksExpired) return this.finalize(from, "COMPLETED", {
+      verification: verificationRun.evaluation, verificationArtifacts: verificationRun.artifacts, checkpoint,
+    });
     return this.finalize(from, kind === "deadline" ? "TIMED_OUT" : "CANCELLED", {
       ...(kind === "deadline"
         ? { failure: { kind: "timeout" as const, retryable: true, message: "session hard deadline reached during verification" } }
@@ -1249,16 +1265,62 @@ class RunContext {
     | { kind: "cancelled" }
     | { kind: "deadline" }
   > {
-    return this.supervise((signal) => this.runVerification(specs, signal));
+    const allowance = this.ownChecksMs();
+    let release: (() => void) | undefined;
+    try {
+      // Preparation has already removed unchanged and dependency-blocked checks.
+      if (specs.some(isProjectCheck) && this.request.policy.runAs !== "agent" && this.request.runSpec.isolation !== "review") {
+        const wait = allowance === undefined ? Math.min(PROJECT_CHECK_WAIT_MS, this.hardDeadlineMs() - this.runner.clock()) : PROJECT_CHECK_WAIT_MS;
+        const turn = await this.supervise(signal => this.runner.projectChecks.acquire(signal), wait);
+        if (turn.kind === "cancelled") return turn;
+        if (turn.kind === "deadline") return wait === PROJECT_CHECK_WAIT_MS
+          ? { kind: "result", result: this.blockedChecks(specs, "other checks were still running") } : turn;
+        release = turn.result;
+        // A stop or lease transfer can precede the next supervision poll.
+        if (!this.d.store.renewLease(this.sessionId, this.lease)) throw new SessionFencedError(this.sessionId, "lease lost during verification");
+        if (allowance !== undefined) this.checksSinceMs = this.runner.clock();
+        const interruption = this.currentVerificationInterruption();
+        if (interruption) return { kind: interruption };
+      }
+      const run = await this.supervise((signal) => this.runVerification(specs, signal));
+      // Complete the durable verification run with the checks that actually ended.
+      if (run.kind === "deadline" && allowance !== undefined) {
+        return { kind: "result", result: this.blockedChecks(specs, this.checksTimeoutReason()) };
+      }
+      return run;
+    } finally {
+      release?.();
+    }
   }
 
-  private async supervise<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<
+  private ownChecksMs(): number | undefined {
+    return this.checksSinceMs === undefined ? undefined : this.request.policy.timeout.verificationMs;
+  }
+
+  private checksTimeoutReason(): string {
+    const ms = this.ownChecksMs()!;
+    return `ran out of time after ${ms % 60_000 === 0 ? ms / 60_000 + " minutes" : ms / 1_000 + " seconds"}`;
+  }
+
+  private blockedChecks(specs: ExecutionRequest["verification"], summary: string): VerificationRunResult {
+    const checks = [...this.endedChecks];
+    for (const spec of specs.slice(checks.length)) {
+      checks.push({ checkId: spec.checkId, name: spec.name, kind: spec.kind, required: spec.required,
+        status: "blocked", passed: false, summary });
+    }
+    if (!checks.some(c => c.required && c.status === "blocked")) {
+      checks.push({ checkId: "verification:deadline", name: "verification supervision", kind: "review",
+        required: true, status: "blocked", passed: false, summary });
+    }
+    return { evaluation: evaluationResult(checks), artifacts: [] };
+  }
+
+  private async supervise<T>(operation: (signal: AbortSignal) => Promise<T>, remaining = this.hardDeadlineMs() - this.runner.clock()): Promise<
     | { kind: "result"; result: T }
     | { kind: "cancelled" }
     | { kind: "deadline" }
   > {
     const controller = new AbortController();
-    const remaining = this.hardDeadlineMs() - this.runner.clock();
     if (remaining <= 0) return { kind: "deadline" };
     const run = operation(controller.signal)
       .then((result) => ({ kind: "result" as const, result }));

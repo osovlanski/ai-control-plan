@@ -32,6 +32,7 @@ import { SessionCasConflictError, type SessionStore } from "./session-store.js";
 import type { ApprovalService } from "./approval-service.js";
 import type { RunnerCheckpoints } from "./session-runner.js";
 import type { ProviderProcessTracker } from "./provider-processes.js";
+import { PROJECT_CHECK_WAIT_MS } from "../verification-coordinator.js";
 import { VerificationStoreConflictError, type StoredVerificationRun, type VerificationStore } from "./verification-store.js";
 
 export interface RecoveryRegistry {
@@ -653,9 +654,10 @@ function requestVerification(
   const timeout = !Array.isArray(policy) && policy && typeof policy === "object"
     ? (policy as { timeout?: { hardMs?: unknown; approvalWaitMs?: unknown; verificationMs?: unknown } }).timeout
     : undefined;
-  // The checks' own time starts when the assistant finished, which no row says exactly; the end of both is certain.
+  // Discovery can add project checks after the request was written. Allow the longest queue wait
+  // when reconstructing the outer bound, but never extend a request with only an agent deadline.
   const checksMs = typeof timeout?.verificationMs === "number" && timeout.verificationMs > 0 ? timeout.verificationMs : 0;
-  const hardMs = typeof timeout?.hardMs === "number" ? timeout.hardMs + checksMs : undefined;
+  const hardMs = typeof timeout?.hardMs === "number" ? timeout.hardMs + (checksMs ? PROJECT_CHECK_WAIT_MS + checksMs : 0) : undefined;
   const approvalWaitMs = timeout?.approvalWaitMs;
   return {
     specs: Array.isArray(specs) ? specs.filter(isVerificationSpec) : [],
