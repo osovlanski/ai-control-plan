@@ -36,6 +36,9 @@ export const scoreWords = (find: Find): string => find.score === null ? "No scor
 export const starWords = (n: number): string => n >= 10_000 ? `${Math.round(n / 1000)}k stars` : things(n, "star");
 export const hostOf = (url: string): string => new URL(url).host.replace(/^www\./, "");
 /** What stands between a find and its use. The search did not check it, and nothing here says that it is safe. */
-export const nextStep = (find: Find): string => find.kind === "plugin"
+export const nextStep = (find: Find, canChange: boolean): string => find.kind === "plugin"
   ? "Not checked for safety. A plugin is installed from its assistant, not from here."
-  : "Not checked for safety. Cockpit checks it when you install it there.";
+  : canChange ? "Not checked for safety. Only a skill can be installed from here. Its page says how to add this one."
+    : "Not checked for safety. Cockpit checks it when you install it there.";
+/** Cockpit's find is a note about a tool. What is installed is the skill on its page, so a find with no page has none. */
+export const canLook = (find: Find): boolean => find.kind === "skill" && find.assistant === "claude" && !!find.url;

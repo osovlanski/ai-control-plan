@@ -493,9 +493,18 @@ export interface CockpitInstructions {
  * not listed can only be looked at. It answers 503 until the server is set up for changes.
  */
 export type ToolAction = "enable" | "disable" | "remove";
+/** API 2.90: what Cockpit read where a tool is published, and what its check said. Installing names `look`. */
+export type ToolLook =
+  | { state: "ready"; look: string; name: string; update: boolean; edited: boolean; repo: string; url: string; files: number; runs: number;
+      check: { passed: boolean; finished: boolean; score: number; needed: number; summary: string; findings: string[] } | null }
+  | { state: "same" } | { state: "choose"; paths: string[] }
+  | { state: "none"; why: "no-source" | "not-supported" | "nothing-there" | "too-big" | "taken" | "unreadable" };
 export interface ToolPowers {
   /** `keepsOn`: assistants whose own copy stays on when the tool goes off. */
-  tools: Array<{ id: string; actions: ToolAction[]; keepsOn: string[] }>;
+  tools: Array<{ id: string; actions: ToolAction[]; keepsOn: string[];
+    /** The repository it is published in. Only with it can the tool be updated. */
+    source?: string;
+    newer?: boolean }>;
   trash: Array<{ id: string; name: string; kind: string; removedAt: string; assistants: string[] }>;
 }
 export interface ToolChange { asset_id: string; change: "added" | "digest_changed" | "removed"; observed_at: string }
@@ -980,6 +989,11 @@ export const api = {
   changeTool: (id: string, action: ToolAction, digest: string) =>
     req<{ ok: true }>(`/api/cockpit/tools/${encodeURIComponent(id)}/${action}`, { method: "POST", body: JSON.stringify({ digest }) }),
   restoreTool: (trashId: string) => req<{ ok: true }>(`/api/cockpit/trash/${encodeURIComponent(trashId)}/restore`, { method: "POST" }),
+  /** Cockpit reads the newest version and checks it. Nothing is installed. It can take two minutes. */
+  lookAtTool: (id: string, digest: string) => req<ToolLook>(`/api/cockpit/tools/${encodeURIComponent(id)}/look`, { method: "POST", body: JSON.stringify({ digest }) }),
+  lookAtFind: (id: string, path?: string) => req<ToolLook>(`/api/cockpit/finds/${encodeURIComponent(id)}/look`, { method: "POST", body: JSON.stringify({ path }) }),
+  installLook: (look: string) => req<{ ok: true }>(`/api/cockpit/looks/${encodeURIComponent(look)}/install`, { method: "POST" }),
+  dismissFind: (id: string) => req<{ ok: true }>(`/api/cockpit/finds/${encodeURIComponent(id)}/dismiss`, { method: "POST" }),
   cockpitHealth: () => req<CockpitHealth>("/api/cockpit/health"),
   cockpitMemory: () => req<CockpitMemory>("/api/cockpit/memory"),
   cockpitFinds: () => req<CockpitFinds>("/api/cockpit/finds"),

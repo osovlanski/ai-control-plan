@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { ApiError, type CockpitFinds } from "../api.js";
-import { findKind, findsHeadline, findsTrouble, fitsWord, localDay, newest, nextStep, scoreWords, starWords, type Find } from "./discover-view.js";
+import { canLook, findKind, findsHeadline, findsTrouble, fitsWord, localDay, newest, nextStep, scoreWords, starWords, type Find } from "./discover-view.js";
 
 const find = (name: string, over: Partial<Find> = {}): Find => ({ id: `2026-12-29:claude-skills:${name}`, name, kind: "skill", assistant: "claude", score: 11, stars: 40, foundOn: "2026-12-29", url: null, ...over });
 const view = (n: number, more = 0): CockpitFinds => ({ checkedAt: "2026-12-30T08:00:00Z", finds: Array.from({ length: n }, (_, i) => find(`f${i}`)), more });
@@ -31,5 +31,7 @@ it("finds by a word of the name or the kind, and never calls a find safe", () =>
   expect(findKind(plugin)).toBe("Plugin for Claude Code");
   expect([scoreWords(plugin), scoreWords(find("x"))]).toEqual(["No score", "11 of 15"]);
   expect([starWords(1), starWords(1638), starWords(85_400)]).toEqual(["1 star", "1638 stars", "85k stars"]);
-  expect([nextStep(plugin), nextStep(find("x"))].every(t => t.startsWith("Not checked for safety."))).toBe(true);
+  expect([nextStep(plugin, true), nextStep(find("x"), false), nextStep(find("x", { kind: "hook" }), true)].every(t => t.startsWith("Not checked for safety."))).toBe(true);
+  // Only a skill with a page can be installed from here.
+  expect([...[{}, { kind: "plugin" as const }, { url: null }, { kind: "rule" as const, assistant: "cursor" as const }].map(over => canLook(find("x", { url: "https://github.com/a/x", ...over })))]).toEqual([true, false, false, false]);
 });

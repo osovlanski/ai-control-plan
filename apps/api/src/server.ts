@@ -93,7 +93,7 @@ import { readBounded, RegistryFederation } from "./modules/registry-federation.j
 import { isFindId, readCockpitFind, readCockpitFinds } from "./modules/cockpit-finds.js";
 import { KeptRead, readCockpitHealth } from "./modules/cockpit-health.js";
 import { readCockpitInstructions } from "./modules/cockpit-instructions.js";
-import { CockpitManager, isToolAction, isToolId, type ManageResult } from "./modules/cockpit-manage.js";
+import { CockpitManager, isLookId, isToolAction, isToolId, type ManageResult } from "./modules/cockpit-manage.js";
 import { readCockpitMemory } from "./modules/cockpit-memory.js";
 import { readCockpitUsage, usageDays } from "./modules/cockpit-usage.js";
 import { BundledComposition, CockpitBundleClient } from "./modules/bundle-request.js";
@@ -311,7 +311,8 @@ const TICKETED = new Set([
   "POST /api/autopilot/start", "POST /api/autopilot/release", "POST /api/autopilot/dispatch", "POST /api/autopilot/windows",
   "POST /api/autopilot/attempts/:id/requeue", "POST /api/autopilot/attempts/:id/continue", "POST /api/autopilot/externals/:id/resolve",
   "POST /api/autopilot/publications/:id/resolve",
-  "POST /api/assistants/:id/test", "POST /api/assistants/:id/sync", "POST /api/installed-agents/:id/:action", "POST /api/cockpit/tools/:id/:action", "POST /api/cockpit/trash/:id/restore", "POST /api/models/refresh",
+  "POST /api/assistants/:id/test", "POST /api/assistants/:id/sync", "POST /api/installed-agents/:id/:action", "POST /api/cockpit/tools/:id/:action", "POST /api/cockpit/trash/:id/restore",
+  "POST /api/cockpit/looks/:id/install", "POST /api/cockpit/finds/:id/dismiss", "POST /api/models/refresh",
 ]);
 
 export function buildServer(deps: ServerDeps): BuiltServer {
@@ -873,13 +874,13 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     if (!manager) return manageOff(reply);
     return await manager.powers() ?? reply.code(502).send({ error: "Cockpit did not answer" });
   });
-  const manageTool = async (req: FastifyRequest, reply: FastifyReply, what: string, work: () => Promise<ManageResult>) => {
+  const manageTool = async (req: FastifyRequest, reply: FastifyReply, what: string, work: () => Promise<ManageResult>, changed = "It changed since you read it. Nothing was done.") => {
     let result: ManageResult;
     try { result = await work(); } catch { return reply.code(502).send({ error: "Could not reach Cockpit" }); }
     req.log.info({ kid: operatorKid(req), what, result }, "tool change");
     // Also after a refusal: the page shows the plane's copy, and that copy may be why Cockpit refused.
     const synced = await registryFederation.sync();
-    if (result === "changed") return reply.code(409).send({ error: "It changed since you read it. Nothing was done." });
+    if (result === "changed") return reply.code(409).send({ error: changed });
     if (result === "gone") return reply.code(404).send({ error: "Cockpit no longer has it" });
     if (result === "refused") return reply.code(502).send({ error: "Cockpit refused the change" });
     return synced.ok ? { ok: true } : reply.code(502).send({ error: "Cockpit did it, but the list could not be read again" });
@@ -898,7 +899,46 @@ function assembleServer(deps: ServerDeps, admission?: TaskAdmission): BuiltServe
     const { id } = req.params;
     if (!isToolId(id)) return reply.code(404).send({ error: "Not in the trash" });
     if (!manager) return manageOff(reply);
-    return manageTool(req, reply, `restore ${id}`, () => manager.restore(id));
+    return manageTool(req, reply, `restore ${id}`, () => manager.restore(id), "A tool with this name is installed. Remove it first, and then put this one back.");
+  });
+
+  // API 2.90: a look has Cockpit read a tool where it is published and check it. It installs nothing, and it can take minutes, so it
+  // takes no ticket: a restart does not wait for it. Only the install does, and it names the look that a person was shown.
+  const lookInside = async (req: FastifyRequest, reply: FastifyReply, what: string, work: () => ReturnType<CockpitManager["lookAtTool"]>) => {
+    let look: Awaited<ReturnType<typeof work>>;
+    try { look = await work(); } catch { return reply.code(502).send({ error: "Could not reach Cockpit" }); }
+    req.log.info({ kid: operatorKid(req), what, result: typeof look === "string" ? look : look.state }, "tool look");
+    if (look === "changed") return reply.code(409).send({ error: "It changed since you read it. Open the page again." });
+    if (look === "gone") return reply.code(404).send({ error: "Cockpit no longer has it" });
+    return look === "refused" ? reply.code(502).send({ error: "Cockpit could not look inside" }) : look;
+  };
+  app.post<{ Params: { id: string }; Body: { digest?: unknown } | null }>("/api/cockpit/tools/:id/look", write, async (req, reply) => {
+    const { id } = req.params, digest = req.body?.digest;
+    if (!isToolId(id)) return reply.code(404).send({ error: "Unknown tool" });
+    if (typeof digest !== "string") return reply.code(400).send({ error: "digest must name the version you were shown" });
+    if (!manager) return manageOff(reply);
+    return lookInside(req, reply, `look ${id}`, () => manager.lookAtTool(id, digest));
+  });
+  app.post<{ Params: { id: string }; Body: { path?: unknown } | null }>("/api/cockpit/finds/:id/look", write, async (req, reply) => {
+    const { id } = req.params, path = req.body?.path;
+    if (!isFindId(id)) return reply.code(404).send({ error: "Unknown find" });
+    if (path !== undefined && (typeof path !== "string" || path.length > 300)) return reply.code(400).send({ error: "path must be one of the folders you were shown" });
+    if (!manager) return manageOff(reply);
+    return lookInside(req, reply, `look ${id}`, () => manager.lookAtFind(id, path));
+  });
+  app.post<{ Params: { id: string } }>("/api/cockpit/looks/:id/install", write, async (req, reply) => {
+    if (held(req)) return admissionRefused(reply);
+    const { id } = req.params;
+    if (!isLookId(id)) return reply.code(404).send({ error: "Look inside it first" });
+    if (!manager) return manageOff(reply);
+    return manageTool(req, reply, `install ${id}`, () => manager.install(id), "It changed since it was checked, or a tool with this name came. Nothing was installed.");
+  });
+  app.post<{ Params: { id: string } }>("/api/cockpit/finds/:id/dismiss", write, async (req, reply) => {
+    if (held(req)) return admissionRefused(reply);
+    const { id } = req.params;
+    if (!isFindId(id)) return reply.code(404).send({ error: "Unknown find" });
+    if (!manager) return manageOff(reply);
+    return manageTool(req, reply, `dismiss ${id}`, () => manager.dismiss(id));
   });
 
   // API 2.74: missions beside the Claude Code sessions that ran outside the plane. Counts of what was used, so `telemetry.read`.

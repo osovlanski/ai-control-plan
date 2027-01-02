@@ -7,6 +7,7 @@ import { api, type ToolAction, type ToolPowers, type ToolRegistry } from "../api
 import { agoText } from "./agent-room.js";
 import { AppsTabs, registryError } from "./AppsTabs.js";
 import { AskFirst } from "./AskFirst.js";
+import { LookInside } from "./LookInside.js";
 import { ACTION, appOf, assistants, beadLayout, changeFacts, failureText, freshChanges, onShelf, SHELVES, toolLabel, toolOrigin, toolReach, toolsHeadline, toolState, trashKind, type Fresh, type Powers, type Tool, type ToolKind, type ToolState } from "./tool-shelf.js";
 
 const BEAD: Record<ToolState, string> = { fresh: changed, on, off };
@@ -30,9 +31,9 @@ function Jar({ states }: { states: ToolState[] }) {
   </span>;
 }
 
-function ToolPanel({ tool, label, fresh, now, powers, canChange, busy, onChange }: {
+function ToolPanel({ tool, label, fresh, now, powers, canChange, busy, onChange, onUpdate }: {
   tool: Tool; label: string; fresh: Fresh | undefined; now: number;
-  powers: Powers | undefined; canChange: boolean; busy: boolean; onChange: (action: ToolAction) => void;
+  powers: Powers | undefined; canChange: boolean; busy: boolean; onChange: (action: ToolAction) => void; onUpdate: (look: string) => void;
 }) {
   const app = appOf(tool);
   const secrets = tool.requirements.secretRefs.map(s => s.name);
@@ -51,6 +52,9 @@ function ToolPanel({ tool, label, fresh, now, powers, canChange, busy, onChange 
     {app ? <p className="tool-text">Part of the {app} app. <a href="#/apps">Open Apps</a></p>
       : tool.description && <p className="tool-text" dir="auto">{tool.description}</p>}
     <dl>{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd data-warn={v === reach || undefined}>{v}</dd></div>)}</dl>
+    {powers?.source && tool.enabled && <LookInside what={powers.newer ? "Look at the new version" : "Look for a new version"} busy={busy}
+      about={`${powers.newer ? "Cockpit found a newer one." : `From ${powers.source}.`} Claude checks it first, which uses a little of your plan.`}
+      look={() => api.lookAtTool(tool.id, tool.digest)} onInstall={found => onUpdate(found.look)} />}
     {powers ? <div className="tool-acts">
       {powers.actions.map(a => <AskFirst key={a} what={ACTION[a]} name={tool.name} facts={changeFacts(tool, a, powers.keepsOn)} busy={busy} onYes={() => onChange(a)} />)}
     </div> : !app && <p className="tool-note">{canChange ? "It can’t be changed from here." : "Changes are made in Cockpit."}</p>}
@@ -165,8 +169,9 @@ export function Tools() {
           </div>
           {!listed.length && <p className="apps-note">No tool fits that.</p>}
         </div>
-        {chosen && <ToolPanel key={chosen.id} tool={chosen} label={toolLabel(chosen, shelf.tools)} fresh={fresh.get(chosen.id)} now={now}
-          powers={powers?.tools.find(t => t.id === chosen.id)} canChange={!!powers} busy={busy} onChange={action => changeTool(chosen, action)} />}
+        {chosen && <ToolPanel key={`${chosen.id} ${chosen.digest}`} tool={chosen} label={toolLabel(chosen, shelf.tools)} fresh={fresh.get(chosen.id)} now={now}
+          powers={powers?.tools.find(t => t.id === chosen.id)} canChange={!!powers} busy={busy} onChange={action => changeTool(chosen, action)}
+          onUpdate={look => { setPicked(chosen.id); void change(`update ${chosen.name}`, `${chosen.name} is updated. The old version is in the trash.`, () => api.installLook(look)); }} />}
       </div>}
     </>}
     {!!powers?.trash.length && <Trash items={powers.trash} now={now} busy={busy} open={removed}

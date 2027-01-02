@@ -2292,3 +2292,11 @@ The standing frozen-install approval establishes which install a provider may re
 The optional-revision fallback previously treated an unenforceable approval like an unavailable renderer. API 2.89 keeps the risk floor even without a renderer and refuses an unmet permission. A named app is a durable requirement for both halves of the approved pair. Native Codex currently relays no MCP approval, so a package with no reviewed callable tools cannot qualify. This grants no further tool permissions. The bilingual tag candidate stays in evaluation.
 
 The owner chose to refuse splits of app-bound missions until a part can declare which app it needs. Before provider entry, only an automatic single route may change accounts on quota exhaustion. Preserve confirmed starts and compare or race candidates.
+
+## 2027-01-02: A find is installed and a tool is updated from the pages (PROPOSED)
+
+- Cockpit's finds are notes about tools, and its old screen installs the note. Discover now has Cockpit read the real skill from its GitHub page (osovlanski/cockpit#84). `POST /api/cockpit/finds/:id/look` and `/tools/:id/look` read and check it, and `POST /api/cockpit/looks/:id/install` installs it. `/finds/:id/dismiss` takes a find off the list. All need `commands.write` and the management token (API 2.90).
+- An install names the look that was shown. Cockpit writes the bytes it checked and fetches nothing again. What its check refused has no button here, and there is no way around it in AOS.
+- The check is a model's opinion about text from the web, so the pages never call a tool safe. They say the score, what was found, how many files can run, and link to the very commit that was read.
+- Only skills can be installed from a find. A plugin, a hook, an agent and a rule keep the words they had, and can leave the list. A tool can be updated when Cockpit knows its page. What came from the shared library has none.
+- A look takes up to two minutes and a little of the Claude plan. It takes no admission ticket, because it changes nothing and a restart must not wait for it. The install and the dismissal take one.

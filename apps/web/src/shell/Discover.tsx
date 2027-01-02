@@ -1,7 +1,10 @@
 import { useEffect, useId, useState } from "react";
 import { api, ApiError, type CockpitFinds, type FindWords } from "../api.js";
 import { AppsTabs } from "./AppsTabs.js";
-import { findKind, findsHeadline, findsTrouble, FIRST_LOOK, fitsWord, FULL_SCORE, hostOf, localDay, newest, nextStep, scoreWords, starWords, type Find } from "./discover-view.js";
+import { AskFirst } from "./AskFirst.js";
+import { LookInside } from "./LookInside.js";
+import type { Ready } from "./look-view.js";
+import { canLook, findKind, findsHeadline, findsTrouble, FIRST_LOOK, fitsWord, FULL_SCORE, hostOf, localDay, newest, nextStep, scoreWords, starWords, type Find } from "./discover-view.js";
 import { dayName } from "./usage-view.js";
 
 const TURN = 2 * Math.PI * 46;
@@ -12,7 +15,9 @@ const Drop = ({ find, look }: { find: Find; look: string }) => <span className="
   {find.score !== null && <b>{find.score}</b>}
 </span>;
 
-function FindPanel({ find, words, today }: { find: Find; words: FindWords | "none" | undefined; today: string }) {
+function FindPanel({ find, words, today, canChange, busy, onInstall, onDrop }: {
+  find: Find; words: FindWords | "none" | undefined; today: string; canChange: boolean; busy: boolean; onInstall: (found: Ready) => void; onDrop: () => void;
+}) {
   const parts: Array<[string, string | null]> = words && words !== "none" ? [["Why you", words.why], ["Look out", words.watch]] : [];
   return <article id="find-panel" className="tool-panel find-panel" aria-label={find.name}>
     <p className="tool-what">{findKind(find)}</p>
@@ -27,7 +32,10 @@ function FindPanel({ find, words, today }: { find: Find; words: FindWords | "non
       <div><dt>Found</dt><dd>{dayName(find.foundOn, today, true)}</dd></div>
       {find.url && <div><dt>Page</dt><dd><a href={find.url} target="_blank" rel="noreferrer noopener">{hostOf(find.url)}</a></dd></div>}
     </dl>
-    <p className="tool-note">{nextStep(find)}</p>
+    {canChange && canLook(find)
+      ? <LookInside what="Look inside" busy={busy} about="Not checked for safety yet. Claude reads every file first, which uses a little of your plan." look={path => api.lookAtFind(find.id, path)} onInstall={onInstall} />
+      : <p className="tool-note">{nextStep(find, canChange)}</p>}
+    {canChange && <div className="tool-acts"><AskFirst what="Not for me" name={find.name} facts={["It leaves this list, and nothing is installed.", "Cockpit keeps it under what you rejected."]} busy={busy} onYes={onDrop} /></div>}
   </article>;
 }
 
@@ -39,7 +47,7 @@ function showPanel() {
   if (top > innerHeight - 160 || bottom < 160) panel.scrollIntoView({ block: "start" });
 }
 
-/** The Discover page: the tools Cockpit's search found and nobody decided on, the best fit first. It only looks; nothing here checks, installs or drops one. */
+/** The Discover page: the tools Cockpit's search found and nobody decided on, the best fit first. A skill can be looked into and installed, and each find can leave the list, when the server is set up for it. */
 export function Discover() {
   const [view, setView] = useState<CockpitFinds>();
   const [error, setError] = useState<Error>();
@@ -48,13 +56,28 @@ export function Discover() {
   const [word, setWord] = useState("");
   const [all, setAll] = useState(false);
   const [words, setWords] = useState<Record<string, FindWords | "none">>({});
+  const [canChange, setCanChange] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ text: string; tools: boolean }>();
+  const [failed, setFailed] = useState("");
   const drops = useId();
   useEffect(() => {
     let disposed = false;
+    api.toolPowers().then(() => { if (!disposed) setCanChange(true); }, () => undefined);
     api.cockpitFinds().then(answer => { if (!disposed) { setNow(Date.now()); setView(answer); } })
       .catch((err: Error) => { if (!disposed) setError(err); });
     return () => { disposed = true; };
   }, []);
+
+  async function change(what: string, done: { text: string; tools: boolean }, work: () => Promise<unknown>) {
+    setBusy(true);
+    setSaid(undefined);
+    setFailed("");
+    try { await work(); setSaid(done); } catch (err) { setFailed(`Can’t ${what}: ${err instanceof Error ? err.message : String(err)}`); }
+    // Read again also after a failure: the find may have left the list since the page was opened.
+    try { setView(await api.cockpitFinds()); } catch { /* the list that is shown stays */ }
+    setBusy(false);
+  }
 
   const finds = view?.finds ?? [], today = localDay(now);
   const fits = finds.filter(f => fitsWord(f, word)), shown = all || word.trim() ? fits : fits.slice(0, FIRST_LOOK);
@@ -75,6 +98,8 @@ export function Discover() {
       </div>
       <AppsTabs current="discover" />
     </header>
+    {failed && <p role="alert" className="error"><bdi>{failed}</bdi></p>}
+    {said && <p role="status" className="apps-note"><bdi>{said.text}</bdi>{said.tools && <> <a href="#/tools">Open Tools</a></>}</p>}
     {trouble && <p role={error instanceof ApiError && error.status === 503 ? "status" : "alert"} className="apps-note">{trouble}</p>}
     {view && (!finds.length || last?.quiet) && <p className="apps-note">{finds.length ? "Nothing new came for more than a week." : "New finds come with the next search."} <a href="#/health">See in Health if the search runs</a></p>}
     {finds.length > 0 && <div className="discover-body">
@@ -90,7 +115,9 @@ export function Discover() {
         {shown.length < fits.length && <button type="button" className="find-more" aria-controls={drops} onClick={() => setAll(true)}>Show all {fits.length}</button>}
         {view!.more > 0 && <p className="tool-note">{view!.more} more with a lower fit are only in Cockpit.</p>}
       </div>
-      {chosen && <FindPanel key={chosen.id} find={chosen} words={words[chosen.id]} today={today} />}
+      {chosen && <FindPanel key={chosen.id} find={chosen} words={words[chosen.id]} today={today} canChange={canChange} busy={busy}
+        onInstall={found => void change(`install ${found.name}`, { text: `${found.name} is installed.`, tools: true }, () => api.installLook(found.look))}
+        onDrop={() => void change(`drop ${chosen.name}`, { text: `${chosen.name} left the list.`, tools: false }, () => api.dismissFind(chosen.id))} />}
     </div>}
   </section>;
 }

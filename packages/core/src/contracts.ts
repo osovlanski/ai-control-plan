@@ -357,7 +357,10 @@
 // 2.89 (no migration): preview and create accept requiredAppId. Routing history includes id and
 // run details expose routingDecisionId. Optional composition cannot downgrade an approval or a required profile.
 // Task detail flags a held start with retryStart. An empty full-access /start retries its saved choices.
-export const CONTROL_PLANE_API_VERSION = "2.89";
+// 2.90 (additive, no migration): a tool is updated, and a skill that Cockpit's search found is installed. POST /api/cockpit/tools/:id/look
+// and /finds/:id/look have Cockpit read it where it is published and check it, POST /api/cockpit/looks/:id/install installs what was
+// checked, and POST /api/cockpit/finds/:id/dismiss takes a find off the list. A tool of GET /api/cockpit/tools may carry `source` and `newer`.
+export const CONTROL_PLANE_API_VERSION = "2.90";
 export const NORMALIZED_EVENT_VERSION = "1.0";
 
 export const OBSERVABILITY_CAPABILITIES = [
