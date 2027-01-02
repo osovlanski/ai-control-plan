@@ -176,9 +176,11 @@ describe("installed-agent actions", () => {
 
   it("changes nothing in Cockpit under a hold, and does while open", async () => {
     await boot({ registryFederation });
-    // Open, both tool routes pass the gate and stop only because no management token is set.
+    // Open, each tool route passes the gate and stops only because no management token is set.
     expect((await post("/api/cockpit/tools/claude-skills:tdd/remove", { digest })).statusCode).toBe(503);
     expect((await post("/api/cockpit/trash/claude-skills:tdd-1767000000000/restore")).statusCode).toBe(503);
+    expect((await post(`/api/cockpit/looks/${digest}/install`)).statusCode).toBe(503);
+    expect((await post("/api/cockpit/finds/2026-12-01:claude-skills:tdd/dismiss")).statusCode).toBe(503);
     const sent = vi.fn(async () => new Response(null, { status: 200 })); vi.stubGlobal("fetch", sent);
     hold();
     refused(await post("/api/installed-agents/diy/disable"));
@@ -186,6 +188,8 @@ describe("installed-agent actions", () => {
     refused(await post("/api/installed-agents/diy/approve"));
     refused(await post("/api/cockpit/tools/claude-skills:tdd/remove", { digest }));
     refused(await post("/api/cockpit/trash/claude-skills:tdd-1767000000000/restore"));
+    refused(await post(`/api/cockpit/looks/${digest}/install`));
+    refused(await post("/api/cockpit/finds/2026-12-01:claude-skills:tdd/dismiss"));
     expect(sent).not.toHaveBeenCalled();
     move("reopen");
     expect((await post("/api/installed-agents/diy/disable")).statusCode).toBe(200);

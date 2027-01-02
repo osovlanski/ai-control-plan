@@ -57,3 +57,13 @@
   .tools-globe { width: 140px; height: 140px; }
 }
 @media (prefers-reduced-motion: reduce) { .tool-jars button { transition: none; } }
+/* What Cockpit read where a tool is published, with its check, on Tools and on Discover. */
+.look { margin-top: 16px; padding-top: 2px; border-top: 1px solid var(--line); }
+.look .app-approve { margin-top: 14px; }
+.tool-panel .look h3 { margin-top: 14px; font-size: 17px; font-weight: 600; color: var(--text); }
+.tool-panel .look h3[data-warn] { color: var(--status-waiting); }
+.look h3 ~ ul { margin: 8px 0 0; padding-left: 18px; font-size: 15px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; }
+.look a { color: var(--accent); }
+.look a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.look-folders { display: flex; flex-wrap: wrap; gap: 8px; max-height: 280px; margin-top: 10px; overflow-y: auto; }
+.look-folders .btn { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }

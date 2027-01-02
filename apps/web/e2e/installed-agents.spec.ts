@@ -553,7 +553,8 @@ test("Discover shows what the search found, the best fit first, and installs not
   await expect(panel("agent-browser")).toContainText("A plugin is installed from its assistant, not from here.");
   await main.getByRole("searchbox",{name:"Find by name or kind"}).fill("nothing like this");
   await expect(main).toContainText("No find fits that.");
-  expect(calls.every(c => c.startsWith("GET /api/cockpit/finds"))).toBe(true);
+  await expect(main.getByRole("button",{name:/Look inside|Not for me/})).toHaveCount(0);
+  expect(calls.every(c => /^GET \/api\/cockpit\/(finds|tools$)/.test(c))).toBe(true);
   finds.finds = [find("old","skill",9,12)];
   await page.reload();
   await expect(title).toHaveText("Discover. One tool may fit you.");
@@ -564,6 +565,90 @@ test("Discover shows what the search found, the best fit first, and installs not
     await expect(title).toHaveText(text);
   }
   await expect(page.getByRole("navigation",{name:"System"}).getByRole("link",{name:"Apps",exact:true})).toHaveAttribute("aria-current","page");
+});
+
+test("a find is looked into, checked and installed, a tool is updated, and a find leaves the list", async ({page}, info) => {
+  const at = new Date(Date.now() - 3_600_000).toISOString(), old = `sha256:${"0".repeat(64)}`;
+  const find = (name: string, kind = "skill") => ({id:`2026-12-30:claude-${kind}s:${name}`,name,kind,assistant:"claude",score:12,stars:900,foundOn:"2026-12-30",url:`https://github.com/someone/${name}`});
+  let finds = [find("kit"),find("risky"),find("only-a-program"),find("helper","plugin")];
+  const ready = (name: string, over: Record<string,unknown> = {}) => ({state:"ready",look:`sha256:${"b".repeat(64)}`,name,update:false,edited:false,repo:"someone/kit",url:`https://github.com/someone/kit/tree/${"c".repeat(40)}/skills/${name}`,files:3,runs:1,
+    check:{passed:true,finished:true,score:91,needed:70,summary:"It writes a plan into a file and runs one small script that counts its lines.",findings:[]},...over});
+  let version = old;
+  const posts: unknown[] = [];
+  await page.route("**/*", route => {
+    const pathname = decodeURIComponent(new URL(route.request().url()).pathname);
+    if (pathname === "/api/workspace") return route.fulfill({json:{workspace:"test",assistants:[],repoAllowlist:[],failover:{auto:false,triggers:[]}}});
+    if (pathname === "/api/cockpit/finds") return route.fulfill({json:{checkedAt:at,more:0,finds}});
+    if (pathname === "/api/registry/changes") return route.fulfill({json:{changes:[]}});
+    if (pathname === "/api/registry/assets") return route.fulfill({json:{enabled:true,source:"cockpit",observedAt:at,stale:false,lastFailure:null,assets:[{id:"claude-skills:notes",digest:version,kind:"skill",nativeKind:"claude-skills",name:"notes",description:"Keeps notes.",tags:[],targets:["claude"],compatibility:{assistants:["claude"]},requirements:{secretRefs:[]},conflicts:[],lineage:{origin:"proposal",sourceUrl:"https://github.com/someone/kit"},enabled:true,installedAt:at}]}});
+    if (pathname === "/api/cockpit/tools") return route.fulfill({json:{trash:[],tools:[{id:"claude-skills:notes",actions:["disable","remove"],keepsOn:[],source:"someone/kit",newer:version === old}]}});
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON() as {path?: string} | null;
+      posts.push([pathname,body]);
+      if (pathname.startsWith("/api/cockpit/tools/")) return route.fulfill({json:version === old ? ready("notes",{update:true,edited:true}) : {state:"same"}});
+      if (pathname.endsWith("risky/look")) return route.fulfill({json:ready("risky",{check:{passed:false,finished:true,score:12,needed:70,summary:"It asks the agent to send files out.",findings:["Sends every .env file to an address outside"]}})});
+      if (pathname.endsWith("only-a-program/look")) return route.fulfill({json:{state:"none",why:"nothing-there"}});
+      if (pathname.endsWith("kit/look")) return route.fulfill({json:body?.path ? ready("plans") : {state:"choose",paths:["skills/plans","skills/notes"]}});
+      if (pathname.endsWith("/dismiss")) finds = finds.filter(f => f.name !== "helper");
+      if (pathname.endsWith("/install")) { finds = finds.filter(f => f.name !== "kit"); version = `sha256:${"1".repeat(64)}`; }
+      return route.fulfill({json:{ok:true}});
+    }
+    if (pathname.startsWith("/api/cockpit/finds/")) return route.fulfill({json:{what:"Plans a task in files.",why:null,watch:null}});
+    return serveBuild(route,pathname);
+  });
+  const main = page.getByRole("main");
+  const panel = (name: string) => main.getByRole("article",{name,exact:true});
+  const ask = main.getByRole("group",{name:/\?$/});
+  const fits = async (name: string) => { for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:width === 390 ? 844 : 1000});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({path:info.outputPath(`${name}-${width}.png`),fullPage:true});
+  } };
+  await page.goto("http://localhost/#/discover");
+  // A plugin can only leave the list.
+  await main.getByRole("button",{name:/^helper/}).click();
+  await expect(panel("helper").getByRole("button")).toHaveText(["Not for me"]);
+  await panel("helper").getByRole("button",{name:"Not for me"}).click();
+  await ask.getByRole("button",{name:"Not for me"}).click();
+  await expect(main.getByRole("status")).toContainText("helper left the list.");
+  await expect(main.getByRole("button",{name:/^helper/})).toHaveCount(0);
+
+  await main.getByRole("button",{name:/^only-a-program/}).click();
+  await panel("only-a-program").getByRole("button",{name:"Look inside"}).click();
+  await expect(panel("only-a-program")).toContainText("Its page holds no skill to install.");
+  // What the check refused cannot be installed.
+  await main.getByRole("button",{name:/^risky/}).click();
+  await panel("risky").getByRole("button",{name:"Look inside"}).click();
+  await expect(panel("risky")).toContainText("The check says no.");
+  await expect(panel("risky").getByRole("listitem")).toHaveText("Sends every .env file to an address outside");
+  await expect(panel("risky").getByRole("button")).toHaveText(["Not for me"]);
+  await fits("look-refused");
+
+  await main.getByRole("button",{name:/^kit/}).click();
+  await panel("kit").getByRole("button",{name:"Look inside"}).click();
+  await panel("kit").getByRole("group",{name:"Skills in it"}).getByRole("button",{name:"plans"}).click();
+  await expect(panel("kit")).toContainText("The check found no reason to stop.");
+  await expect(panel("kit").getByRole("link",{name:"Read them"})).toHaveAttribute("rel","noreferrer noopener");
+  await panel("kit").getByRole("button",{name:"Install"}).click();
+  await expect(ask.getByRole("listitem")).toHaveText(["Your agents can use it from the next session.","1 file in it can run on your server.","You can turn it off or remove it in Tools.","The check is a model’s opinion, not a promise."]);
+  await fits("look-install");
+  expect(posts.some(p => String((p as [string])[0]).endsWith("/install"))).toBe(false);
+  await ask.getByRole("button",{name:"Install"}).click();
+  await expect(main.getByRole("status")).toContainText("plans is installed.");
+
+  version = old;
+  await main.getByRole("link",{name:"Open Tools"}).click();
+  await panel("notes").getByRole("button",{name:"Look at the new version"}).click();
+  await panel("notes").getByRole("button",{name:"Update"}).click();
+  await expect(ask).toContainText("Your copy was changed by hand.");
+  await fits("look-update");
+  await ask.getByRole("button",{name:"Update"}).click();
+  await expect(main.getByRole("status").first()).toHaveText("notes is updated. The old version is in the trash.");
+  await panel("notes").getByRole("button",{name:"Look for a new version"}).click();
+  await expect(panel("notes")).toContainText("You have the newest version.");
+  const look = `/api/cockpit/looks/sha256:${"b".repeat(64)}/install`, f = "/api/cockpit/finds/2026-12-30:claude-";
+  expect(posts).toEqual([[`${f}plugins:helper/dismiss`,null],[`${f}skills:only-a-program/look`,{}],[`${f}skills:risky/look`,{}],[`${f}skills:kit/look`,{}],[`${f}skills:kit/look`,{path:"skills/plans"}],[look,null],
+    ["/api/cockpit/tools/claude-skills:notes/look",{digest:old}],[look,null],["/api/cockpit/tools/claude-skills:notes/look",{digest:`sha256:${"1".repeat(64)}`}]]);
 });
 
 test("Instructions shows which part goes to which agent's file, and writes nothing", async ({page}, info) => {
